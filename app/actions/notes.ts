@@ -16,18 +16,35 @@ import { resolveServerCycleContext } from "@/lib/cycle-context/server"
 
 export type { DailyNoteRecord, DailyNoteActionResult }
 
+const DAILY_NOTE_COLUMNS = "id, user_id, author_id, sent_at, request_id, date, content, created_at, updated_at"
+
+export interface NoteDateRangeOptions {
+  startDate?: string
+  endDate?: string
+}
+
 /**
- * Internal: Fetch all daily notes for a specific authenticated user, newest first.
+ * Internal: Fetch daily notes for a specific authenticated user, newest first, optionally bounded by date range.
  */
 export async function getDailyNotesForUser(
   userId: string,
-  customClient?: Awaited<ReturnType<typeof createClient>>
+  customClient?: Awaited<ReturnType<typeof createClient>>,
+  options?: NoteDateRangeOptions
 ): Promise<DailyNoteRecord[]> {
   const supabase = customClient || (await createClient())
-  const { data, error } = await supabase
+  let query = supabase
     .from("daily_notes")
-    .select("*")
+    .select(DAILY_NOTE_COLUMNS)
     .eq("user_id", userId)
+
+  if (options?.startDate) {
+    query = query.gte("date", options.startDate)
+  }
+  if (options?.endDate) {
+    query = query.lte("date", options.endDate)
+  }
+
+  const { data, error } = await query
     .order("date", { ascending: false })
     .order("created_at", { ascending: false })
 
@@ -50,7 +67,7 @@ export async function getDailyNotesByDateForUser(
   const supabase = customClient || (await createClient())
   const { data, error } = await supabase
     .from("daily_notes")
-    .select("*")
+    .select(DAILY_NOTE_COLUMNS)
     .eq("user_id", userId)
     .eq("date", date)
     .order("created_at", { ascending: false })

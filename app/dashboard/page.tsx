@@ -47,11 +47,11 @@ export default async function DashboardPage() {
   const supabase = await createClient()
   const todayStr = getTodayDateString()
 
-  // 1. Resolve authoritative cycle context (OWN vs PARTNER)
-  const cycleContext = await resolveServerCycleContext(supabase, user.id)
-
-  // 2. Fetch user profile for onboarding status and display name (memoized)
-  const profile = await getServerUserProfile(user.id)
+  // 1 & 2. Resolve authoritative cycle context and user profile (both memoized per request)
+  const [cycleContext, profile] = await Promise.all([
+    resolveServerCycleContext(supabase, user.id),
+    getServerUserProfile(user.id),
+  ])
 
   if (profile && profile.onboarding_completed === false) {
     redirect("/onboarding")

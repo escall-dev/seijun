@@ -1,6 +1,6 @@
 "use server"
 
-import { createClient } from "@/lib/supabase/server"
+import { createClient, getAuthenticatedUser } from "@/lib/supabase/server"
 import { revalidatePath } from "next/cache"
 import type { Database } from "@/lib/supabase/types"
 
@@ -20,22 +20,19 @@ export async function getUserNotificationsAction(options?: {
   limit?: number
   unreadOnly?: boolean
 }): Promise<NotificationsListResult> {
-  const supabase = await createClient()
-  const {
-    data: { user },
-    error: authError,
-  } = await supabase.auth.getUser()
+  const user = await getAuthenticatedUser()
 
-  if (!user || authError) {
+  if (!user) {
     return { ok: false, notifications: [], unreadCount: 0, error: "Unauthenticated" }
   }
 
+  const supabase = await createClient()
   const limit = options?.limit ?? 50
 
   try {
     let query = supabase
       .from("notification_events")
-      .select("*")
+      .select("id, user_id, cycle_id, type, scheduled_for, sent_at, status, title, body, url, metadata, read_at, created_at, updated_at")
       .eq("user_id", user.id)
       .eq("status", "sent")
       .order("created_at", { ascending: false })
@@ -69,49 +66,58 @@ export async function getUserNotificationsAction(options?: {
     const existingEvents = eventsRes.data || []
     const pendingInvites = pendingInvitesRes.data || []
 
-    // Map any pending partner invitations that are not already in notification_events
-    const syntheticInviteEvents: NotificationEventRow[] = []
-    for (const invite of pendingInvites) {
-      const alreadyHasEvent = existingEvents.some(
-        (e) => e.type === "partner_invitation" && (e.url.includes(invite.id) || !e.read_at)
-      )
+    // Identify pending partner invitations not already represented in notification_events
+    const unmatchedInvites = pendingInvites.filter(
+      (invite) =>
+        !existingEvents.some(
+          (e) => e.type === "partner_invitation" && (e.url.includes(invite.id) || !e.read_at)
+        )
+    )
 
-      if (!alreadyHasEvent) {
-        let inviterUsername = "partner"
-        let inviterDisplayName = "Partner"
+    // Batch-fetch inviter profiles in a single query (eliminates N+1 lookups)
+    const inviterProfilesById = new Map<string, { username: string | null; display_name: string | null }>()
+    if (unmatchedInvites.length > 0) {
+      const inviterIds = [...new Set(unmatchedInvites.map((invite) => invite.inviter_user_id))]
+      const { data: invProfiles } = await supabase
+        .from("profiles")
+        .select("user_id, username, display_name")
+        .in("user_id", inviterIds)
 
-        const { data: invProfile } = await supabase
-          .from("profiles")
-          .select("username, display_name")
-          .eq("user_id", invite.inviter_user_id)
-          .maybeSingle()
-
-        if (invProfile) {
-          inviterUsername = invProfile.username || "partner"
-          inviterDisplayName = invProfile.display_name || inviterUsername
+      if (invProfiles) {
+        for (const p of invProfiles) {
+          inviterProfilesById.set(p.user_id, {
+            username: p.username,
+            display_name: p.display_name,
+          })
         }
-
-        syntheticInviteEvents.push({
-          id: `partner-invite-${invite.id}`,
-          user_id: user.id,
-          cycle_id: null,
-          type: "partner_invitation",
-          scheduled_for: invite.created_at,
-          sent_at: invite.created_at,
-          status: "sent",
-          title: "Partner Invitation",
-          body:
-            inviterDisplayName !== inviterUsername
-              ? `${inviterDisplayName} (@${inviterUsername}) sent you a partner invitation.`
-              : `@${inviterUsername} sent you a partner invitation.`,
-          url: "/settings/partner",
-          metadata: { invitationId: invite.id, inviterUsername },
-          read_at: null,
-          created_at: invite.created_at,
-          updated_at: invite.created_at,
-        })
       }
     }
+
+    const syntheticInviteEvents: NotificationEventRow[] = unmatchedInvites.map((invite) => {
+      const invProfile = inviterProfilesById.get(invite.inviter_user_id)
+      const inviterUsername = invProfile?.username || "partner"
+      const inviterDisplayName = invProfile?.display_name || inviterUsername
+
+      return {
+        id: `partner-invite-${invite.id}`,
+        user_id: user.id,
+        cycle_id: null,
+        type: "partner_invitation",
+        scheduled_for: invite.created_at,
+        sent_at: invite.created_at,
+        status: "sent",
+        title: "Partner Invitation",
+        body:
+          inviterDisplayName !== inviterUsername
+            ? `${inviterDisplayName} (@${inviterUsername}) sent you a partner invitation.`
+            : `@${inviterUsername} sent you a partner invitation.`,
+        url: "/settings/partner",
+        metadata: { invitationId: invite.id, inviterUsername },
+        read_at: null,
+        created_at: invite.created_at,
+        updated_at: invite.created_at,
+      }
+    })
 
     // Merge and sort all notifications by created_at descending
     const allNotifications = [...syntheticInviteEvents, ...existingEvents].sort(

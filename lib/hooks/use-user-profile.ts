@@ -29,12 +29,15 @@ export function UserProfileProvider({ children, initialState }: UserProfileProvi
     isLoading: true,
   })
 
+  const initialUserId = initialState?.userId ?? null
+  const hasInitialState = Boolean(initialState)
+
   React.useEffect(() => {
     let isMounted = true
     const supabase = createClient()
 
     let generation = 0
-    let activeUserId = initialState?.userId ?? null
+    let activeUserId = initialUserId
     async function fetchProfile() {
       const currentGeneration = ++generation
       try {
@@ -90,7 +93,7 @@ export function UserProfileProvider({ children, initialState }: UserProfileProvi
       }
     }
 
-    if (!initialState) void fetchProfile()
+    if (!hasInitialState) void fetchProfile()
 
     // Listen for auth state change
     const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
@@ -127,7 +130,7 @@ export function UserProfileProvider({ children, initialState }: UserProfileProvi
       authListener?.subscription.unsubscribe()
       window.removeEventListener("seijun:profile-updated", handleProfileUpdate)
     }
-  }, [initialState])
+  }, [initialUserId, hasInitialState])
 
   return React.createElement(UserProfileContext.Provider, { value: state }, children)
 }

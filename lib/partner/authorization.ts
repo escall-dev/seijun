@@ -318,7 +318,7 @@ export async function authorizeSupporterManagement(
  * Returns all currently enabled sharing categories and management permissions for the supporter.
  * Used by the Partner Dashboard to know which sections and mutation controls to render.
  */
-export async function getEnabledSharingCategories(
+export const getEnabledSharingCategories = cache(async function getEnabledSharingCategories(
   supabase: SupabaseClient<Database>
 ): Promise<{
   authorized: boolean
@@ -371,19 +371,22 @@ export async function getEnabledSharingCategories(
     }
   }
 
-  // Fetch minimal owner profile info (display_name, username, avatar_url)
-  const { data: ownerProfile } = await supabase
-    .from("profiles")
-    .select("display_name, username, avatar_url")
-    .eq("user_id", context.ownerUserId)
-    .maybeSingle()
+  // Concurrently fetch minimal owner & supporter profile info
+  const [ownerProfileRes, supporterProfileRes] = await Promise.all([
+    supabase
+      .from("profiles")
+      .select("display_name, username, avatar_url")
+      .eq("user_id", context.ownerUserId)
+      .maybeSingle(),
+    supabase
+      .from("profiles")
+      .select("affinity_display_format, display_name, username, avatar_url")
+      .eq("user_id", context.authenticatedUserId)
+      .maybeSingle(),
+  ])
 
-  // Fetch supporter profile info (affinity format, display_name, username, avatar_url)
-  const { data: supporterProfile } = await supabase
-    .from("profiles")
-    .select("affinity_display_format, display_name, username, avatar_url")
-    .eq("user_id", context.authenticatedUserId)
-    .maybeSingle()
+  const ownerProfile = ownerProfileRes.data
+  const supporterProfile = supporterProfileRes.data
 
   return {
     authorized: true,
@@ -400,7 +403,7 @@ export async function getEnabledSharingCategories(
     relationshipStartDate: context.relationshipStartDate || null,
     affinityDisplayFormat: supporterProfile?.affinity_display_format || "detailed",
   }
-}
+})
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 

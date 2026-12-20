@@ -22,18 +22,35 @@ export interface SymptomActionResult {
 
 const NOTES_MAX_LENGTH = 500
 
+const SYMPTOM_COLUMNS = "id, user_id, date, symptom, symptoms, severity, notes, created_at"
+
+export interface DateRangeOptions {
+  startDate?: string
+  endDate?: string
+}
+
 /**
- * Internal: Fetch all symptoms for a specific authenticated user.
+ * Internal: Fetch symptoms for a specific authenticated user, optionally bounded by date range.
  */
 export async function getSymptomsForUser(
   userId: string,
-  customClient?: Awaited<ReturnType<typeof createClient>>
+  customClient?: Awaited<ReturnType<typeof createClient>>,
+  options?: DateRangeOptions
 ): Promise<SymptomRecord[]> {
   const supabase = customClient || (await createClient())
-  const { data, error } = await supabase
+  let query = supabase
     .from("symptoms")
-    .select("*")
+    .select(SYMPTOM_COLUMNS)
     .eq("user_id", userId)
+
+  if (options?.startDate) {
+    query = query.gte("date", options.startDate)
+  }
+  if (options?.endDate) {
+    query = query.lte("date", options.endDate)
+  }
+
+  const { data, error } = await query
     .order("date", { ascending: false })
     .order("created_at", { ascending: false })
   if (error) {
@@ -54,7 +71,7 @@ export async function getSymptomsByDateForUser(
   const supabase = customClient || (await createClient())
   const { data, error } = await supabase
     .from("symptoms")
-    .select("*")
+    .select(SYMPTOM_COLUMNS)
     .eq("user_id", userId)
     .eq("date", date)
     .order("created_at", { ascending: true })

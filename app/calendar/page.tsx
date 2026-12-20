@@ -30,10 +30,11 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
 
   const supabase = await createClient()
 
-  // 1. Resolve authoritative cycle context
-  const cycleContext = await resolveServerCycleContext(supabase, user.id)
-
-  const profile = await getServerUserProfile(user.id)
+  // 1. Resolve authoritative cycle context and profile (memoized per request)
+  const [cycleContext, profile] = await Promise.all([
+    resolveServerCycleContext(supabase, user.id),
+    getServerUserProfile(user.id),
+  ])
 
   if (profile && profile.onboarding_completed === false) {
     redirect("/onboarding")

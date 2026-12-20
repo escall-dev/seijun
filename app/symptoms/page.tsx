@@ -1,4 +1,5 @@
 import { createClient, getAuthenticatedUser } from "@/lib/supabase/server"
+import { getServerUserProfile } from "@/lib/server/profile"
 import { redirect } from "next/navigation"
 import { getSymptomsForUser } from "@/app/actions/symptoms"
 import { SymptomHistory } from "@/components/symptoms/symptom-history"
@@ -17,16 +18,10 @@ export default async function SymptomsPage() {
 
   const supabase = await createClient()
 
-  const [profileRes, symptoms] = await Promise.all([
-    supabase
-      .from("profiles")
-      .select("onboarding_completed")
-      .eq("user_id", user.id)
-      .maybeSingle(),
+  const [profile, symptoms] = await Promise.all([
+    getServerUserProfile(user.id),
     getSymptomsForUser(user.id, supabase),
   ])
-
-  const profile = profileRes.data
 
   if (profile && profile.onboarding_completed === false) redirect("/onboarding")
 

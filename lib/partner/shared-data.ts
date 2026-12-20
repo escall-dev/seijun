@@ -1,3 +1,4 @@
+import { cache } from "react"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import type { Database } from "@/lib/supabase/types"
 import {
@@ -6,6 +7,38 @@ import {
 } from "./authorization"
 import type { CycleRecord, PeriodDayRecord } from "@/app/actions/cycles"
 import { calculateDaysBetween, calculatePeriodRecordStatus, type PeriodRecordStatus } from "@/lib/calculations/cycle-calculations"
+
+/**
+ * Request-scoped memoized loaders for authorized partner data.
+ * Callers MUST complete authorizeSupporterAccess() before invoking these helpers.
+ */
+const fetchOwnerCyclesAndPeriodDays = cache(
+  async (supabase: SupabaseClient<Database>, ownerUserId: string) => {
+    const [cyclesRes, periodDaysRes] = await Promise.all([
+      supabase
+        .from("cycles")
+        .select("id, start_date, end_date, cycle_length, period_duration, created_at, updated_at")
+        .eq("user_id", ownerUserId)
+        .order("start_date", { ascending: true }),
+      supabase
+        .from("period_days")
+        .select("id, cycle_id, user_id, date, flow, created_at")
+        .eq("user_id", ownerUserId)
+        .order("date", { ascending: true }),
+    ])
+    return { cyclesRes, periodDaysRes }
+  }
+)
+
+const fetchOwnerCyclePreferences = cache(
+  async (supabase: SupabaseClient<Database>, ownerUserId: string) => {
+    return supabase
+      .from("profiles")
+      .select("typical_cycle_length, last_period_start")
+      .eq("user_id", ownerUserId)
+      .maybeSingle()
+  }
+)
 
 /**
  * Seijun Phase 19 Batch 3 — Steps 12–14
@@ -81,13 +114,14 @@ export async function getSharedCycleEstimates(
   const { ownerUserId } = authResult.context
 
   try {
-    // Fetch owner's cycles using service role context
-    // RLS policies will be extended to allow supporter SELECT on cycles
-    const { data: cyclesRaw, error: cyclesError } = await supabase
-      .from("cycles")
-      .select("id, start_date, end_date, cycle_length, period_duration, created_at, updated_at")
-      .eq("user_id", ownerUserId)
-      .order("start_date", { ascending: true })
+    // Concurrently fetch owner's cycles, period days, and typical cycle length (memoized per request)
+    const [{ cyclesRes, periodDaysRes }, ownerProfileRes] = await Promise.all([
+      fetchOwnerCyclesAndPeriodDays(supabase, ownerUserId),
+      fetchOwnerCyclePreferences(supabase, ownerUserId),
+    ])
+
+    const cyclesRaw = cyclesRes.data
+    const cyclesError = cyclesRes.error
 
     if (cyclesError || !cyclesRaw || cyclesRaw.length === 0) {
       return {
@@ -108,12 +142,7 @@ export async function getSharedCycleEstimates(
       }
     }
 
-    // Fetch period days for all owner's cycles
-    const { data: periodDays } = await supabase
-      .from("period_days")
-      .select("id, cycle_id, user_id, date, flow, created_at")
-      .eq("user_id", ownerUserId)
-      .order("date", { ascending: true })
+    const periodDays = periodDaysRes.data
 
     // Build CycleRecord objects (reusing existing data shape)
     const daysByCycle = new Map<string, PeriodDayRecord[]>()
@@ -148,13 +177,7 @@ export async function getSharedCycleEstimates(
     const avgCycleLength = calculateAverageCycleLength(cycles)
     const avgPeriodDuration = calculateAveragePeriodDuration(cycles)
 
-    // Fetch owner's typical_cycle_length for fallback
-    const { data: ownerProfile } = await supabase
-      .from("profiles")
-      .select("typical_cycle_length")
-      .eq("user_id", ownerUserId)
-      .maybeSingle()
-
+    const ownerProfile = ownerProfileRes.data
     const typicalCycleLength = ownerProfile?.typical_cycle_length ?? 28
     const latestCycleStart = currentCycle?.start_date ?? null
 
@@ -234,12 +257,10 @@ export async function getSharedPeriodStatus(
   const { ownerUserId } = authResult.context
 
   try {
-    // Fetch owner's cycles with period days
-    const { data: cyclesRaw, error: cyclesError } = await supabase
-      .from("cycles")
-      .select("id, start_date, end_date, period_duration")
-      .eq("user_id", ownerUserId)
-      .order("start_date", { ascending: false })
+    // Reuse request-scoped memoized cycles + period_days fetch
+    const { cyclesRes, periodDaysRes } = await fetchOwnerCyclesAndPeriodDays(supabase, ownerUserId)
+    const cyclesRaw = cyclesRes.data
+    const cyclesError = cyclesRes.error
 
     if (cyclesError || !cyclesRaw || cyclesRaw.length === 0) {
       return {
@@ -255,18 +276,14 @@ export async function getSharedPeriodStatus(
       }
     }
 
-    // Fetch period days for most recent cycles
-    const cycleIds = cyclesRaw.slice(0, 3).map((c) => c.id)
-    const { data: periodDays } = await supabase
-      .from("period_days")
-      .select("cycle_id, date, flow")
-      .eq("user_id", ownerUserId)
-      .in("cycle_id", cycleIds)
-      .order("date", { ascending: true })
+    // cyclesRaw is ordered ascending by start_date; the last item is the most recent cycle
+    const latestCycle = cyclesRaw[cyclesRaw.length - 1]
+    const periodDays = periodDaysRes.data
 
     const daysByCycle = new Map<string, { date: string; flow: string }[]>()
     if (periodDays) {
       for (const day of periodDays) {
+        if (day.cycle_id !== latestCycle.id) continue
         const list = daysByCycle.get(day.cycle_id) || []
         list.push({ date: day.date, flow: day.flow })
         daysByCycle.set(day.cycle_id, list)
@@ -277,7 +294,6 @@ export async function getSharedPeriodStatus(
     const todayStr = getTodayDateString()
 
     // The latest cycle is the current period record; only its actual end date closes it.
-    const latestCycle = cyclesRaw[0]
     const isOnPeriod = latestCycle.start_date <= todayStr && latestCycle.end_date === null
 
     // Find last period info
@@ -350,12 +366,8 @@ export async function getSharedCyclePreferences(
   const { ownerUserId } = authResult.context
 
   try {
-    // Only fetch the specific shareable preference fields — nothing else
-    const { data: profile, error: profileError } = await supabase
-      .from("profiles")
-      .select("typical_cycle_length, last_period_start")
-      .eq("user_id", ownerUserId)
-      .maybeSingle()
+    // Reuse request-scoped memoized preference fetch
+    const { data: profile, error: profileError } = await fetchOwnerCyclePreferences(supabase, ownerUserId)
 
     if (profileError || !profile) {
       return {

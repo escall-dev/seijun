@@ -1,4 +1,5 @@
-import { createClient, getAuthenticatedUser } from "@/lib/supabase/server"
+import { getAuthenticatedUser } from "@/lib/supabase/server"
+import { getServerUserProfile } from "@/lib/server/profile"
 import { redirect } from "next/navigation"
 import { SettingsPageHeader } from "@/components/settings/settings-page-header"
 import { NotificationPreferencesCard } from "@/components/settings/notification-preferences"
@@ -20,18 +21,10 @@ export default async function NotificationsSettingsPage() {
     redirect("/login")
   }
 
-  const supabase = await createClient()
-
-  const [profileRes, initialPreferences] = await Promise.all([
-    supabase
-      .from("profiles")
-      .select("usage_role, onboarding_completed")
-      .eq("user_id", user.id)
-      .maybeSingle(),
+  const [profile, initialPreferences] = await Promise.all([
+    getServerUserProfile(user.id),
     getNotificationPreferences(user.id),
   ])
-
-  const profile = profileRes.data
 
   if (profile && profile.onboarding_completed === false) {
     redirect("/onboarding")

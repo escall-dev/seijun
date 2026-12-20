@@ -29,6 +29,18 @@ export async function updateSession(request: NextRequest) {
     request,
   })
 
+  // CRITICAL: Never intercept, redirect, or run redundant auth/MPIN checks for Server Actions in proxy/middleware.
+  // Security ownership split:
+  //   - Proxy/middleware owns route-level session refresh, unauthenticated/MPIN page redirects.
+  //   - Server Actions own their own auth (supabase.auth.getUser() / getAuthenticatedUser()),
+  //     authorization checks, and cookie refresh via createClient() in lib/supabase/server.ts,
+  //     while PostgreSQL enforces RLS and public.mpin_pre_request() on Data API calls.
+  // Redirecting a Server Action with NextResponse.redirect causes Next.js to throw:
+  // "An unexpected response was received from the server" on the client.
+  if (request.method === "POST" && request.headers.has("next-action")) {
+    return supabaseResponse
+  }
+
   const supabase = createServerClient<Database>(url, key, {
     cookies: {
       getAll() {
@@ -79,15 +91,6 @@ export async function updateSession(request: NextRequest) {
   )
   const isAuthRoute = pathname === "/login" || pathname === "/register"
   const isRoot = pathname === "/"
-  const isServerAction = request.headers.has("next-action")
-
-  // CRITICAL: Never intercept or redirect Server Actions in proxy/middleware.
-  // Server Actions handle their own auth checks and return RSC action payloads.
-  // Redirecting a Server Action with NextResponse.redirect causes Next.js to throw:
-  // "An unexpected response was received from the server" on the client.
-  if (isServerAction) {
-    return supabaseResponse
-  }
 
   // A browser can edit cookies. Database-backed session state is authoritative.
   let mpinVerified = false

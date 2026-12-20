@@ -1,4 +1,6 @@
 import { createClient, getAuthenticatedUser } from "@/lib/supabase/server"
+import { getServerUserProfile } from "@/lib/server/profile"
+import { getPartnerConnectionState } from "@/lib/partner/service"
 import { redirect } from "next/navigation"
 import { PartnerSettingsView } from "@/components/partner/partner-settings-view"
 
@@ -18,15 +20,14 @@ export default async function PartnerSettingsPage() {
 
   const supabase = await createClient()
 
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("onboarding_completed")
-    .eq("user_id", user.id)
-    .maybeSingle()
+  const [profile, connectionRes] = await Promise.all([
+    getServerUserProfile(user.id),
+    getPartnerConnectionState(supabase, user.id),
+  ])
 
   if (profile && profile.onboarding_completed === false) {
     redirect("/onboarding")
   }
 
-  return <PartnerSettingsView />
+  return <PartnerSettingsView initialState={connectionRes.ok ? connectionRes.data : undefined} />
 }
