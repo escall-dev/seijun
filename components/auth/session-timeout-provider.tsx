@@ -14,6 +14,7 @@ import { SessionTimeoutModal } from "@/components/auth/session-timeout-modal"
 
 interface SessionTimeoutProviderProps {
   children: React.ReactNode
+  initialUserId?: string | null
 }
 
 /**
@@ -26,28 +27,64 @@ interface SessionTimeoutProviderProps {
  * Protects against background timer throttling by recalculating elapsed
  * duration using actual epoch timestamps on visibility/focus change.
  */
-export function SessionTimeoutProvider({ children }: SessionTimeoutProviderProps) {
+export function SessionTimeoutProvider({
+  children,
+  initialUserId,
+}: SessionTimeoutProviderProps) {
   const pathname = usePathname()
   const router = useRouter()
 
   // Track if user is currently authenticated
-  const [isAuthenticated, setIsAuthenticated] = React.useState<boolean>(false)
+  const [prevInitialUserId, setPrevInitialUserId] = React.useState<string | null | undefined>(
+    initialUserId
+  )
+  const [isAuthenticated, setIsAuthenticated] = React.useState<boolean>(
+    Boolean(initialUserId)
+  )
 
   // Warning modal state
   const [isWarningOpen, setIsWarningOpen] = React.useState<boolean>(false)
   const [remainingMs, setRemainingMs] = React.useState<number>(INACTIVITY_WARNING_MS)
+
+  // Sync server-provided initialUserId updates during render (React 19 pattern)
+  if (initialUserId !== undefined && initialUserId !== prevInitialUserId) {
+    setPrevInitialUserId(initialUserId)
+    setIsAuthenticated(Boolean(initialUserId))
+    if (!initialUserId) {
+      setIsWarningOpen(false)
+    }
+  }
 
   // Timestamps and guard refs (mutated without triggering re-renders)
   const lastActivityRef = React.useRef<number>(0)
   const lastRecordedActivityRef = React.useRef<number>(0)
   const isLoggingOutRef = React.useRef<boolean>(false)
   const isWarningOpenRef = React.useRef<boolean>(false)
-  const currentUserIdRef = React.useRef<string | null>(null)
+  const currentUserIdRef = React.useRef<string | null>(initialUserId ?? null)
+  const initialUserIdRef = React.useRef<string | null | undefined>(initialUserId)
+  const pathnameRef = React.useRef<string>(pathname)
 
-  // Keep ref in sync for synchronous access inside event listeners
+  // Keep refs in sync for synchronous access inside event listeners/callbacks
   React.useEffect(() => {
     isWarningOpenRef.current = isWarningOpen
   }, [isWarningOpen])
+
+  React.useEffect(() => {
+    pathnameRef.current = pathname
+  }, [pathname])
+
+  React.useEffect(() => {
+    initialUserIdRef.current = initialUserId
+    if (initialUserId !== undefined) {
+      currentUserIdRef.current = initialUserId
+      if (initialUserId) {
+        if (lastActivityRef.current === 0) {
+          lastActivityRef.current = Date.now()
+        }
+        isLoggingOutRef.current = false
+      }
+    }
+  }, [initialUserId])
 
   // Unauthenticated/auth routes where inactivity monitor should remain dormant
   const isAuthRoute = pathname === "/login" || pathname === "/register"
@@ -79,7 +116,9 @@ export function SessionTimeoutProvider({ children }: SessionTimeoutProviderProps
       }
     }
 
-    checkAuth()
+    if (initialUserIdRef.current === undefined) {
+      void checkAuth()
+    }
 
     const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
       if (!isMounted) return
@@ -114,7 +153,7 @@ export function SessionTimeoutProvider({ children }: SessionTimeoutProviderProps
       // User has MPIN: Lock session to MPIN unlock screen, preserving Supabase session
       setSessionLocked(true)
       await setSessionLockAction(true)
-      router.push(`/login?redirect=${encodeURIComponent(pathname)}`)
+      router.push(`/login?redirect=${encodeURIComponent(pathnameRef.current)}`)
       router.refresh()
       return
     }
@@ -135,7 +174,7 @@ export function SessionTimeoutProvider({ children }: SessionTimeoutProviderProps
       router.push("/login")
       router.refresh()
     }
-  }, [pathname, router])
+  }, [router])
 
   // 3. User action: "Stay Logged In"
   const handleStayLoggedIn = React.useCallback(() => {

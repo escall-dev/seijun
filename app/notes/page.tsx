@@ -56,7 +56,12 @@ export default async function NotesPage({ searchParams }: { searchParams: Promis
       {/* Context Switcher for dual-role users */}
       {cycleContext.canSwitchContext && <CycleContextSwitcher />}
 
-      <Link href="/dashboard" prefetch={true} className="text-sm font-semibold text-primary">Back to Home</Link>
+        <Link
+          href="/dashboard"
+          className="text-sm font-semibold text-primary"
+        >
+          Back to Home
+        </Link>
       {/* Page Header */}
       <div className="space-y-1 max-w-2xl mx-auto">
         <div className="flex items-center gap-2">

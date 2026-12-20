@@ -78,16 +78,38 @@ export function CycleContextProvider({
     }
   }, [])
 
+  const hasInitialState = Boolean(initialState)
+  const initialStateSignature = initialState
+    ? `${initialState.currentUserId}|${initialState.mode}|${initialState.activeUserId}|${initialState.partnerInfo.relationshipId ?? ""}|${initialState.permissions.enabledCategories.join(",")}|${initialState.permissions.managementPermissions.join(",")}`
+    : ""
+  const [prevSignature, setPrevSignature] = React.useState(initialStateSignature)
+
+  // Sync server-provided initialState updates during render without tearing down window listeners
+  if (initialState && initialStateSignature !== prevSignature) {
+    setPrevSignature(initialStateSignature)
+    setContext(initialState)
+    setIsLoading(false)
+  }
+
   React.useEffect(() => {
-    // Initial fetch if not provided or to ensure freshness
-    lastFetchedRef.current = initialState ? Date.now() : 0
-    if (!initialState) setTimeout(() => void refreshContext(true), 0)
+    if (initialState) {
+      lastFetchedRef.current = Date.now()
+    }
+  }, [initialStateSignature, initialState])
+
+  React.useEffect(() => {
+    if (!hasInitialState) {
+      lastFetchedRef.current = 0
+      setTimeout(() => void refreshContext(true), 0)
+    } else {
+      lastFetchedRef.current = Date.now()
+    }
 
     const handleFocus = () => {
       refreshContext(false)
     }
     const handleContextEvent = (e: Event) => {
-      const customEvent = e as CustomEvent<{ mode: CycleContextMode }>
+      const customEvent = e as CustomEvent<{ mode: CycleContextMode; skipRefresh?: boolean }>
       if (customEvent.detail?.mode) {
         setContext((prev) => ({
           ...prev,
@@ -100,7 +122,9 @@ export function CycleContextProvider({
               : prev.currentUserId,
         }))
       }
-      refreshContext()
+      if (!customEvent.detail?.skipRefresh) {
+        refreshContext()
+      }
     }
 
     window.addEventListener("focus", handleFocus)
@@ -110,7 +134,7 @@ export function CycleContextProvider({
       window.removeEventListener("focus", handleFocus)
       window.removeEventListener("seijun:cycle-context-changed", handleContextEvent)
     }
-  }, [refreshContext, initialState])
+  }, [refreshContext, hasInitialState])
 
   const switchContext = React.useCallback(
     async (mode: CycleContextMode) => {
@@ -133,9 +157,9 @@ export function CycleContextProvider({
         // Fallback
       }
 
-      // 3. Inform other components in current window
+      // 3. Inform other components in current window (router.refresh() below syncs server state)
       window.dispatchEvent(
-        new CustomEvent("seijun:cycle-context-changed", { detail: { mode } })
+        new CustomEvent("seijun:cycle-context-changed", { detail: { mode, skipRefresh: true } })
       )
 
       // 4. Server cookie synchronization

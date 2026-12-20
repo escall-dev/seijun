@@ -11,7 +11,6 @@ import {
   ArrowRight,
   Loader2,
   Clock,
-  ExternalLink,
   UserPlus,
 } from "lucide-react"
 import {
@@ -20,12 +19,8 @@ import {
   PopoverContent,
 } from "@/components/ui/popover"
 import { Badge } from "@/components/ui/badge"
-import {
-  getUserNotificationsAction,
-  markNotificationAsReadAction,
-  markAllNotificationsAsReadAction,
-  type NotificationEventRow,
-} from "@/app/actions/notifications"
+import { useNotifications } from "@/components/notifications/realtime-notification-provider"
+import type { NotificationEventRow } from "@/app/actions/notifications"
 
 const TYPE_ICONS: Record<string, React.ElementType> = {
   period_upcoming: CalendarHeart,
@@ -58,56 +53,27 @@ function formatNotificationTime(isoStr: string): string {
 export function NotificationBell({ className }: { className?: string }) {
   const router = useAppRouter()
   const [open, setOpen] = React.useState(false)
-  const [loading, setLoading] = React.useState(false)
-  const [notifications, setNotifications] = React.useState<NotificationEventRow[]>([])
-  const [unreadCount, setUnreadCount] = React.useState(0)
+  const {
+    notifications: allNotifications,
+    unreadCount,
+    isLoading: loading,
+    refreshNotifications,
+    markAsRead,
+    markAllAsRead,
+  } = useNotifications()
 
-  // Fetch recent notifications when popover opens or mounts
-  const refreshNotifications = React.useCallback(async () => {
-    try {
-      const res = await getUserNotificationsAction({ limit: 5 })
-      if (res.ok) {
-        setNotifications(res.notifications)
-        setUnreadCount(res.unreadCount)
-      }
-    } catch {
-      // Ignore background fetch failure
-    }
-  }, [])
-
-  React.useEffect(() => {
-    void refreshNotifications()
-
-    const handleUpdate = () => {
-      void refreshNotifications()
-    }
-
-    if (typeof window !== "undefined") {
-      window.addEventListener("seijun:notification-update", handleUpdate)
-    }
-
-    return () => {
-      if (typeof window !== "undefined") {
-        window.removeEventListener("seijun:notification-update", handleUpdate)
-      }
-    }
-  }, [refreshNotifications])
+  const notifications = React.useMemo(() => allNotifications.slice(0, 5), [allNotifications])
 
   const handleOpenChange = (nextOpen: boolean) => {
     setOpen(nextOpen)
     if (nextOpen) {
-      void refreshNotifications()
+      void refreshNotifications({ force: false })
     }
   }
 
-  const handleItemClick = async (item: NotificationEventRow) => {
+  const handleItemClick = (item: NotificationEventRow) => {
     if (!item.read_at) {
-      // Optimistically decrement count
-      setUnreadCount((c) => Math.max(0, c - 1))
-      setNotifications((prev) =>
-        prev.map((n) => (n.id === item.id ? { ...n, read_at: new Date().toISOString() } : n))
-      )
-      void markNotificationAsReadAction(item.id)
+      void markAsRead(item.id)
     }
 
     setOpen(false)
@@ -116,17 +82,8 @@ export function NotificationBell({ className }: { className?: string }) {
     }
   }
 
-  const handleMarkAllRead = async () => {
-    setLoading(true)
-    setUnreadCount(0)
-    setNotifications((prev) =>
-      prev.map((n) => ({ ...n, read_at: n.read_at || new Date().toISOString() }))
-    )
-    try {
-      await markAllNotificationsAsReadAction()
-    } finally {
-      setLoading(false)
-    }
+  const handleMarkAllRead = () => {
+    void markAllAsRead()
   }
 
   return (

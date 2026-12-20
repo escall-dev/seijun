@@ -359,7 +359,6 @@ export function PartnerDashboardView({
           {categories.includes("daily_notes") ? (
             <Link
               href="/notes?view=partner"
-              prefetch={true}
               className="flex items-center justify-between rounded-2xl border border-border/70 bg-card p-3.5 text-xs font-semibold text-primary hover:bg-muted/30 transition-colors shadow-2xs"
             >
               <div className="flex items-center gap-2.5">

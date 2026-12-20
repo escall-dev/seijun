@@ -21,6 +21,9 @@ export function MobileHeader() {
   const router = useRouter()
   const pathname = usePathname()
   const { avatarUrl, displayName } = useUserProfile()
+  const handleInvitationSent = React.useCallback(() => {
+    router.refresh()
+  }, [router])
 
   return (
     <header className="sticky top-0 z-40 flex h-[calc(3.5rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] w-full items-center justify-between bg-background/90 px-4 backdrop-blur-md sm:hidden">
@@ -129,7 +132,7 @@ export function MobileHeader() {
       <AddPartnerModal
         open={addPartnerOpen}
         onOpenChange={setAddPartnerOpen}
-        onInvitationSent={() => router.refresh()}
+        onInvitationSent={handleInvitationSent}
       />
     </header>
   )

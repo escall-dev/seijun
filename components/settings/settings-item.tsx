@@ -130,7 +130,6 @@ export function SettingsItem({
     return (
       <Link
         href={href}
-        prefetch={true}
         className="block outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-inset rounded-xl"
       >
         {content}

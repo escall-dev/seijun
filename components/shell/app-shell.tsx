@@ -27,8 +27,25 @@ export function AppShell({ children, className, initialContext }: AppShellProps)
     pathname === "/register" ||
     pathname === "/onboarding"
 
+  const initialUserId = initialContext?.currentUserId ?? null
+  const initialDisplayName = initialContext?.currentUserInfo?.displayName ?? null
+  const initialAvatarUrl = initialContext?.currentUserInfo?.avatarUrl ?? null
+
+  const initialProfileState = React.useMemo(
+    () =>
+      initialUserId
+        ? {
+            userId: initialUserId,
+            displayName: initialDisplayName,
+            avatarUrl: initialAvatarUrl,
+            isLoading: false,
+          }
+        : undefined,
+    [initialUserId, initialDisplayName, initialAvatarUrl]
+  )
+
   return (
-    <SessionTimeoutProvider>
+    <SessionTimeoutProvider initialUserId={initialUserId}>
       {isAuthRoute ? (
         pathname === "/login" ? (
           <div className="relative h-dvh flex flex-col bg-background text-foreground overflow-x-clip">
@@ -40,9 +57,9 @@ export function AppShell({ children, className, initialContext }: AppShellProps)
           </div>
         )
       ) : (
-        <UserProfileProvider key={initialContext?.currentUserId ?? "anonymous"} initialState={initialContext ? { userId: initialContext.currentUserId, displayName: initialContext.currentUserInfo?.displayName ?? null, avatarUrl: initialContext.currentUserInfo?.avatarUrl ?? null, isLoading: false } : undefined}>
-          <AccountContent expectedUserId={initialContext?.currentUserId ?? null}>
-          <CycleContextProvider key={`${initialContext?.currentUserId}-${initialContext?.mode}-${initialContext?.activeUserId}-${initialContext?.partnerInfo.relationshipId}-${initialContext?.permissions.enabledCategories.join(",")}-${initialContext?.permissions.managementPermissions.join(",")}`} initialState={initialContext}>
+        <UserProfileProvider key={initialUserId ?? "anonymous"} initialState={initialProfileState}>
+          <AccountContent expectedUserId={initialUserId}>
+          <CycleContextProvider key={initialUserId ?? "anonymous"} initialState={initialContext}>
           <QuickLogProvider>
               <RealtimeNotificationProvider>
                 <div className="relative min-h-screen min-h-dvh flex flex-col bg-background text-foreground overflow-x-clip">

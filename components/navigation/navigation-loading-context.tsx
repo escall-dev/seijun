@@ -27,11 +27,11 @@ const NavigationLoadingContext = React.createContext<NavigationLoadingContextVal
 /**
  * Navigation delay threshold in milliseconds.
  *
- * Fast transitions (< 200ms) will complete before this threshold, preventing
- * any visual flicker. Transitions taking longer than 200ms will display the
+ * Fast transitions (< 100ms) will complete before this threshold, preventing
+ * any visual flicker. Transitions taking longer than 100ms will display the
  * purple-and-white loading spinner to reassure the user.
  */
-export const NAVIGATION_DELAY_MS = 800
+export const NAVIGATION_DELAY_MS = 100
 
 /**
  * Safety timeout: automatically reset loading state after 8 seconds
@@ -43,12 +43,13 @@ const SAFETY_TIMEOUT_MS = 8000
  * Inner component to safely listen for searchParams and pathname changes
  * within a Suspense boundary to prevent Next.js SSR de-optimization.
  */
-function NavigationEvents({ onNavigate }: { onNavigate: () => void }) {
+function NavigationEvents({ onNavigate }: { onNavigate: (locationKey: string) => void }) {
   const pathname = usePathname()
   const searchParams = useSearchParams()
 
   React.useEffect(() => {
-    onNavigate()
+    const search = searchParams.toString()
+    onNavigate(pathname + (search ? `?${search}` : ""))
   }, [pathname, searchParams, onNavigate])
 
   return null
@@ -56,12 +57,23 @@ function NavigationEvents({ onNavigate }: { onNavigate: () => void }) {
 
 export function NavigationLoadingProvider({ children }: { children: React.ReactNode }) {
   const [isLoading, setIsLoading] = React.useState(false)
+  const isLoadingRef = React.useRef(false)
   const timerRef = React.useRef<NodeJS.Timeout | null>(null)
   const safetyTimeoutRef = React.useRef<NodeJS.Timeout | null>(null)
   const pendingTargetRef = React.useRef<string | null>(null)
+  const lastLocationRef = React.useRef<string>("")
   const pathname = usePathname()
 
-  const stopLoading = React.useCallback(() => {
+  React.useEffect(() => {
+    isLoadingRef.current = isLoading
+  }, [isLoading])
+
+  const stopLoading = React.useCallback((locationKey?: string) => {
+    if (locationKey) {
+      lastLocationRef.current = locationKey
+    } else if (typeof window !== "undefined") {
+      lastLocationRef.current = window.location.pathname + window.location.search
+    }
     if (timerRef.current) {
       clearTimeout(timerRef.current)
       timerRef.current = null
@@ -71,11 +83,55 @@ export function NavigationLoadingProvider({ children }: { children: React.ReactN
       safetyTimeoutRef.current = null
     }
     pendingTargetRef.current = null
-    setIsLoading(false)
+    if (isLoadingRef.current) {
+      isLoadingRef.current = false
+      queueMicrotask(() => setIsLoading(false))
+    }
   }, [])
 
   const startLoading = React.useCallback(
-    (targetUrl?: string) => {
+    (targetUrl?: string, options?: { allowCurrentLocation?: boolean }) => {
+      let normalizedTarget: string | null = targetUrl || null
+
+      if (typeof window !== "undefined" && targetUrl) {
+        if (
+          targetUrl.startsWith("#") ||
+          targetUrl.startsWith("mailto:") ||
+          targetUrl.startsWith("tel:") ||
+          targetUrl.startsWith("javascript:")
+        ) {
+          return
+        }
+        try {
+          const parsed = new URL(targetUrl, window.location.href)
+          if (parsed.origin !== window.location.origin) {
+            return
+          }
+          normalizedTarget = parsed.pathname + parsed.search
+          if (options?.allowCurrentLocation) {
+            if (normalizedTarget === lastLocationRef.current) {
+              return
+            }
+          } else if (
+            parsed.pathname === window.location.pathname &&
+            parsed.search === window.location.search
+          ) {
+            return
+          }
+        } catch {
+          return
+        }
+      }
+
+      // Avoid resetting active feedback timers on rapid repeated clicks to the same route
+      if (
+        normalizedTarget &&
+        pendingTargetRef.current === normalizedTarget &&
+        (timerRef.current !== null || isLoadingRef.current)
+      ) {
+        return
+      }
+
       // Clear any prior active timers
       if (timerRef.current) {
         clearTimeout(timerRef.current)
@@ -86,11 +142,12 @@ export function NavigationLoadingProvider({ children }: { children: React.ReactN
         safetyTimeoutRef.current = null
       }
 
-      pendingTargetRef.current = targetUrl || null
+      pendingTargetRef.current = normalizedTarget
 
-      // Start the threshold delay (200ms).
+      // Start the threshold delay (100ms).
       // Only if the transition is still pending when the timer fires do we show the spinner.
       timerRef.current = setTimeout(() => {
+        isLoadingRef.current = true
         setIsLoading(true)
       }, NAVIGATION_DELAY_MS)
 
@@ -174,8 +231,12 @@ export function NavigationLoadingProvider({ children }: { children: React.ReactN
     }
 
     const handlePopState = () => {
-      // Browser back/forward navigation
-      startLoading(window.location.pathname + window.location.search)
+      // Browser back/forward navigation: window.location has already updated, so bypass
+      // the current-URL check and compare against lastLocationRef instead.
+      const nextLocation = window.location.pathname + window.location.search
+      if (nextLocation && nextLocation !== lastLocationRef.current) {
+        startLoading(nextLocation, { allowCurrentLocation: true })
+      }
     }
 
     const handleCustomStart = (e: Event) => {
@@ -211,8 +272,13 @@ export function NavigationLoadingProvider({ children }: { children: React.ReactN
     }
   }, [startLoading, stopLoading])
 
+  const contextValue = React.useMemo(
+    () => ({ isLoading, startLoading, stopLoading }),
+    [isLoading, startLoading, stopLoading]
+  )
+
   return (
-    <NavigationLoadingContext.Provider value={{ isLoading, startLoading, stopLoading }}>
+    <NavigationLoadingContext.Provider value={contextValue}>
       <React.Suspense fallback={null}>
         <NavigationEvents onNavigate={stopLoading} />
       </React.Suspense>

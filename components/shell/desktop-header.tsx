@@ -25,6 +25,9 @@ export function DesktopHeader() {
   const { isPartnerContext, canSwitchContext } = context
   const [addPartnerOpen, setAddPartnerOpen] = React.useState(false)
   const { avatarUrl, displayName } = useUserProfile()
+  const handleInvitationSent = React.useCallback(() => {
+    router.refresh()
+  }, [router])
 
   // Dynamic context-aware navigation items
   const homeItem = {
@@ -54,7 +57,6 @@ export function DesktopHeader() {
       <Link
         key={item.href}
         href={item.href}
-        prefetch={true}
         className={cn(
           "flex items-center gap-2 rounded-full px-3.5 py-1.5 text-sm font-medium transition-all duration-150 select-none",
           isActive
@@ -127,7 +129,6 @@ export function DesktopHeader() {
           {/* Profile Avatar Link */}
           <Link
             href="/settings/profile"
-            prefetch={true}
             aria-label="User Profile Details"
             title="User Profile"
             className={cn(
@@ -167,7 +168,7 @@ export function DesktopHeader() {
       <AddPartnerModal
         open={addPartnerOpen}
         onOpenChange={setAddPartnerOpen}
-        onInvitationSent={() => router.refresh()}
+        onInvitationSent={handleInvitationSent}
       />
     </header>
   )

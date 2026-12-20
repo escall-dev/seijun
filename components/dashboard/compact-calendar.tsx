@@ -33,7 +33,7 @@ export function CompactCalendar({ cycles, todayStr, prediction }: { cycles: Cycl
         })}
       </div>
       <p className="text-[11px] text-muted-foreground">Filled: recorded period · Dashed: estimated period</p>
-      <Link href="/calendar" prefetch={true} className="text-sm font-semibold text-primary">Open Calendar</Link>
+      <Link href="/calendar" className="text-sm font-semibold text-primary">Open Calendar</Link>
     </Card>
   )
 }

@@ -6,7 +6,6 @@ import { createClient } from "@/lib/supabase/client"
 import { useUserProfile } from "@/lib/hooks/use-user-profile"
 import { acceptPartnerInvitationByIdAction } from "@/app/actions/partner"
 import {
-  UserPlus,
   Check,
   ExternalLink,
   X,
@@ -16,6 +15,13 @@ import {
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { playNotificationSound } from "@/lib/notifications/sound"
+import {
+  getUserNotificationsAction,
+  markNotificationAsReadAction,
+  markAllNotificationsAsReadAction,
+  deleteNotificationAction,
+  type NotificationEventRow,
+} from "@/app/actions/notifications"
 
 interface ToastNotification {
   id: string
@@ -28,6 +34,22 @@ interface ToastNotification {
   errorMessage?: string
 }
 
+interface NotificationsContextValue {
+  notifications: NotificationEventRow[]
+  unreadCount: number
+  isLoading: boolean
+  lastMarkedAllReadAt: string | null
+  refreshNotifications: (options?: { force?: boolean; limit?: number }) => Promise<void>
+  markAsRead: (eventId: string) => Promise<void>
+  markAllAsRead: () => Promise<void>
+  deleteNotification: (eventId: string) => Promise<void>
+  syncFromServer: (items: NotificationEventRow[], unread: number) => void
+}
+
+const NotificationsContext = React.createContext<NotificationsContextValue | null>(null)
+
+const NOTIFICATION_STALE_MS = 10_000
+
 export function RealtimeNotificationProvider({
   children,
 }: {
@@ -36,7 +58,100 @@ export function RealtimeNotificationProvider({
   const router = useRouter()
   const { userId } = useUserProfile()
   const [toast, setToast] = React.useState<ToastNotification | null>(null)
+  const [notifications, setNotifications] = React.useState<NotificationEventRow[]>([])
+  const [unreadCount, setUnreadCount] = React.useState(0)
+  const [isLoading, setIsLoading] = React.useState(false)
+  const [lastMarkedAllReadAt, setLastMarkedAllReadAt] = React.useState<string | null>(null)
   const timerRef = React.useRef<NodeJS.Timeout | null>(null)
+  const inFlightRef = React.useRef<Promise<void> | null>(null)
+  const lastFetchedAtRef = React.useRef<number>(0)
+
+  const refreshNotifications = React.useCallback(
+    async (options?: { force?: boolean; limit?: number }) => {
+      if (!userId) return
+      const force = options?.force ?? true
+      const now = Date.now()
+      if (!force && now - lastFetchedAtRef.current < NOTIFICATION_STALE_MS) {
+        return
+      }
+      if (inFlightRef.current) {
+        return inFlightRef.current
+      }
+
+      const task = (async () => {
+        try {
+          const res = await getUserNotificationsAction({ limit: options?.limit ?? 20 })
+          if (res.ok) {
+            setNotifications(res.notifications)
+            setUnreadCount(res.unreadCount)
+            lastFetchedAtRef.current = Date.now()
+          }
+        } catch {
+          // Ignore background fetch failure
+        } finally {
+          inFlightRef.current = null
+        }
+      })()
+
+      inFlightRef.current = task
+      return task
+    },
+    [userId]
+  )
+
+  const syncFromServer = React.useCallback(
+    (items: NotificationEventRow[], unread: number) => {
+      setNotifications(items)
+      setUnreadCount(unread)
+      lastFetchedAtRef.current = Date.now()
+    },
+    []
+  )
+
+  const markAsRead = React.useCallback(async (eventId: string) => {
+    setUnreadCount((c) => Math.max(0, c - 1))
+    setNotifications((prev) =>
+      prev.map((n) => (n.id === eventId ? { ...n, read_at: n.read_at || new Date().toISOString() } : n))
+    )
+    await markNotificationAsReadAction(eventId)
+  }, [])
+
+  const markAllAsRead = React.useCallback(async () => {
+    const markedAt = new Date().toISOString()
+    setIsLoading(true)
+    setLastMarkedAllReadAt(markedAt)
+    setUnreadCount(0)
+    setNotifications((prev) =>
+      prev.map((n) => ({ ...n, read_at: n.read_at || markedAt }))
+    )
+    try {
+      const res = await markAllNotificationsAsReadAction()
+      if (!res.ok) {
+        setLastMarkedAllReadAt(null)
+        await refreshNotifications({ force: true, limit: 20 })
+      }
+    } catch {
+      setLastMarkedAllReadAt(null)
+      await refreshNotifications({ force: true, limit: 20 })
+    } finally {
+      setIsLoading(false)
+    }
+  }, [refreshNotifications])
+
+  const deleteNotification = React.useCallback(async (eventId: string) => {
+    let wasUnread = false
+    setNotifications((prev) => {
+      const target = prev.find((n) => n.id === eventId)
+      if (target && !target.read_at) {
+        wasUnread = true
+      }
+      return prev.filter((n) => n.id !== eventId)
+    })
+    if (wasUnread) {
+      setUnreadCount((c) => Math.max(0, c - 1))
+    }
+    await deleteNotificationAction(eventId)
+  }, [])
 
   const showToast = React.useCallback((item: ToastNotification) => {
     if (timerRef.current) {
@@ -122,7 +237,20 @@ export function RealtimeNotificationProvider({
 
   // Supabase Realtime channel subscription + Service Worker message listener
   React.useEffect(() => {
-    if (!userId || typeof window === "undefined") return
+    if (!userId || typeof window === "undefined") {
+      lastFetchedAtRef.current = 0
+      return
+    }
+
+    // Single initial notification fetch shared across DesktopHeader & MobileHeader.
+    // Use force: false so /notifications SSR syncFromServer() is not overwritten/duplicated,
+    // while all other routes (lastFetchedAtRef === 0) fetch once on mount.
+    void refreshNotifications({ force: false, limit: 20 })
+
+    const handleNotificationUpdateEvent = () => {
+      void refreshNotifications({ force: true, limit: 20 })
+    }
+    window.addEventListener("seijun:notification-update", handleNotificationUpdateEvent)
 
     const supabase = createClient()
     const channelName = `seijun-realtime-user-${userId}`
@@ -249,15 +377,42 @@ export function RealtimeNotificationProvider({
       if ("serviceWorker" in navigator) {
         navigator.serviceWorker.removeEventListener("message", handleSwMessage)
       }
+      window.removeEventListener("seijun:notification-update", handleNotificationUpdateEvent)
       window.removeEventListener("seijun:play-notification-sound", handlePlaySoundEvent)
       if (timerRef.current) {
         clearTimeout(timerRef.current)
       }
     }
-  }, [userId, showToast])
+  }, [userId, showToast, refreshNotifications])
+
+  const contextValue = React.useMemo<NotificationsContextValue>(
+    () => ({
+      notifications: userId ? notifications : [],
+      unreadCount: userId ? unreadCount : 0,
+      isLoading,
+      lastMarkedAllReadAt: userId ? lastMarkedAllReadAt : null,
+      refreshNotifications,
+      markAsRead,
+      markAllAsRead,
+      deleteNotification,
+      syncFromServer,
+    }),
+    [
+      userId,
+      notifications,
+      unreadCount,
+      isLoading,
+      lastMarkedAllReadAt,
+      refreshNotifications,
+      markAsRead,
+      markAllAsRead,
+      deleteNotification,
+      syncFromServer,
+    ]
+  )
 
   return (
-    <>
+    <NotificationsContext.Provider value={contextValue}>
       {children}
 
       {/* Floating In-App Realtime Toast Banner */}
@@ -353,6 +508,24 @@ export function RealtimeNotificationProvider({
           </div>
         </div>
       )}
-    </>
+    </NotificationsContext.Provider>
   )
+}
+
+export function useNotifications(): NotificationsContextValue {
+  const ctx = React.useContext(NotificationsContext)
+  if (!ctx) {
+    return {
+      notifications: [],
+      unreadCount: 0,
+      isLoading: false,
+      lastMarkedAllReadAt: null,
+      refreshNotifications: async () => {},
+      markAsRead: async () => {},
+      markAllAsRead: async () => {},
+      deleteNotification: async () => {},
+      syncFromServer: () => {},
+    }
+  }
+  return ctx
 }

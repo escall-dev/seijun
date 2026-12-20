@@ -70,7 +70,6 @@ export function HomeNotesCard({
 
             <Link
               href="/notes"
-              prefetch={true}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary-hover shadow-xs transition-all group shrink-0"
             >
               <span>View Notes</span>

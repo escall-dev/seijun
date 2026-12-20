@@ -41,26 +41,32 @@ export function QuickLogProvider({ children }: { children: React.ReactNode }) {
     }
   }, [isPartnerContext, permissions.canManagePeriod, usageRole])
 
-  const handlePersonalSuccess = (cycleId?: string) => {
-    router.refresh()
-    if (cycleId) {
-      router.push(`/cycles/${cycleId}`)
-    }
-  }
+  const handlePersonalSuccess = React.useCallback(
+    (cycleId?: string) => {
+      router.refresh()
+      if (cycleId) {
+        router.push(`/cycles/${cycleId}`)
+      }
+    },
+    [router]
+  )
 
-  const handlePartnerSuccess = () => {
+  const handlePartnerSuccess = React.useCallback(() => {
     router.refresh()
-  }
+  }, [router])
+
+  const contextValue = React.useMemo<QuickLogContextValue>(
+    () => ({
+      openQuickLog,
+      canQuickLog,
+      isPartnerMode: isPartnerContext,
+      partnerDisplayName: partnerInfo.displayName || "Partner",
+    }),
+    [openQuickLog, canQuickLog, isPartnerContext, partnerInfo.displayName]
+  )
 
   return (
-    <QuickLogContext.Provider
-      value={{
-        openQuickLog,
-        canQuickLog,
-        isPartnerMode: isPartnerContext,
-        partnerDisplayName: partnerInfo.displayName || "Partner",
-      }}
-    >
+    <QuickLogContext.Provider value={contextValue}>
       {children}
 
       {/* Personal Period Log Dialog (Own Cycle Context) */}
