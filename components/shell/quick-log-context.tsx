@@ -2,17 +2,22 @@
 
 import * as React from "react"
 import dynamic from "next/dynamic"
+import { usePathname } from "next/navigation"
 import { useAppRouter } from "@/components/navigation/use-app-router"
 import { useCycleContext } from "@/lib/cycle-context/cycle-context"
 import { getTodayDateString } from "@/lib/calculations/cycle-calculations"
 import {
   getAvailableQuickLogCategories,
+  getQuickLogContextSignature,
   MOOD_SYMPTOM_PRESET,
   type QuickLogCategoryConfig,
   type QuickLogCategoryId,
 } from "@/lib/quick-log/categories"
 import { QuickLogSheet } from "@/components/shell/quick-log-sheet"
-import { DialogLoadingFallback } from "@/components/ui/dialog-loading-fallback"
+import {
+  DIALOG_LOADING_DISMISS_EVENT,
+  DialogLoadingFallback,
+} from "@/components/ui/dialog-loading-fallback"
 
 const PeriodLogDialog = dynamic(
   () => import("@/components/cycles/period-log-dialog").then((m) => m.PeriodLogDialog),
@@ -43,6 +48,7 @@ const QuickLogContext = React.createContext<QuickLogContextValue | null>(null)
 
 export function QuickLogProvider({ children }: { children: React.ReactNode }) {
   const router = useAppRouter()
+  const pathname = usePathname()
   const { context } = useCycleContext()
   const { isPartnerContext, permissions, partnerInfo, usageRole } = context
 
@@ -62,6 +68,42 @@ export function QuickLogProvider({ children }: { children: React.ReactNode }) {
 
   const [noteOpen, setNoteOpen] = React.useState(false)
   const [noteMounted, setNoteMounted] = React.useState(false)
+
+  // Close all open Quick Log dialogs cleanly when context/permissions or route changes
+  const contextSignature = getQuickLogContextSignature({
+    isPartnerContext,
+    usageRole,
+    partnerUserId: partnerInfo.partnerUserId,
+    permissions: {
+      canManagePeriod: permissions.canManagePeriod,
+      canManageDailyNotes: permissions.canManageDailyNotes,
+    },
+  })
+  const [prevContextSignature, setPrevContextSignature] = React.useState(contextSignature)
+  const [prevPathname, setPrevPathname] = React.useState(pathname)
+
+  if (contextSignature !== prevContextSignature || pathname !== prevPathname) {
+    setPrevContextSignature(contextSignature)
+    setPrevPathname(pathname)
+    if (sheetOpen) setSheetOpen(false)
+    if (personalPeriodOpen) setPersonalPeriodOpen(false)
+    if (partnerPeriodOpen) setPartnerPeriodOpen(false)
+    if (symptomOpen) setSymptomOpen(false)
+    if (noteOpen) setNoteOpen(false)
+  }
+
+  // Allow dismissing pending lazy-loaded dialogs via Escape / backdrop click in DialogLoadingFallback
+  React.useEffect(() => {
+    const handleDismissLoading = () => {
+      setSheetOpen(false)
+      setPersonalPeriodOpen(false)
+      setPartnerPeriodOpen(false)
+      setSymptomOpen(false)
+      setNoteOpen(false)
+    }
+    window.addEventListener(DIALOG_LOADING_DISMISS_EVENT, handleDismissLoading)
+    return () => window.removeEventListener(DIALOG_LOADING_DISMISS_EVENT, handleDismissLoading)
+  }, [])
 
   if (personalPeriodOpen && !personalPeriodMounted) setPersonalPeriodMounted(true)
   if (partnerPeriodOpen && !partnerPeriodMounted) setPartnerPeriodMounted(true)

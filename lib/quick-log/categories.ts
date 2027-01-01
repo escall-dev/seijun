@@ -95,3 +95,20 @@ export function getAvailableQuickLogCategories(
 export function canUseQuickLog(input: QuickLogPermissionInput): boolean {
   return getAvailableQuickLogCategories(input).length > 0
 }
+
+/**
+ * Deterministic signature representing the active Quick Log authorization context.
+ * When this signature changes (e.g. Own <-> Partner switch, partner change, or
+ * permission revocation), any open Quick Log launcher or category dialog must close.
+ */
+export function getQuickLogContextSignature(
+  input: QuickLogPermissionInput & { partnerUserId?: string | null }
+): string {
+  return [
+    input.isPartnerContext ? "partner" : "own",
+    input.usageRole ?? "none",
+    input.partnerUserId ?? "none",
+    input.permissions.canManagePeriod ? "1" : "0",
+    input.permissions.canManageDailyNotes ? "1" : "0",
+  ].join(":")
+}
