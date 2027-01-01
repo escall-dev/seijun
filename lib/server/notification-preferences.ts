@@ -11,6 +11,7 @@
  * 4. Business Agnostic: Contains zero push-sending code.
  */
 
+import { cache } from "react"
 import { createClient } from "@/lib/supabase/server"
 import {
   type NotificationCategory,
@@ -130,7 +131,7 @@ export function mapRowToPreferences(
  * @param userId - Supabase auth user UUID
  * @returns Complete NotificationPreferences object
  */
-export async function getNotificationPreferences(
+export const getNotificationPreferences = cache(async function getNotificationPreferences(
   userId: string
 ): Promise<NotificationPreferences> {
   if (!userId || !isValidUUID(userId)) {
@@ -155,7 +156,7 @@ export async function getNotificationPreferences(
   } catch {
     return { ...DEFAULT_NOTIFICATION_PREFERENCES }
   }
-}
+})
 
 /**
  * Checks whether a specific notification category is enabled for a recipient user.

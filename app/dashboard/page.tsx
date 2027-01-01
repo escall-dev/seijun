@@ -11,7 +11,6 @@ import {
   getCurrentCycleStatus,
   getLatestPeriod,
   calculateAverageCycleLength,
-  calculateAveragePeriodDuration,
   calculateEstimatedNextPeriod,
   getTodayDateString,
 } from "@/lib/calculations/cycle-calculations"
@@ -90,28 +89,6 @@ export default async function DashboardPage() {
   const typicalCycleLength = profile?.typical_cycle_length ?? 28
   const onboardingStartDate = profile?.last_period_start ?? null
 
-  const cycles = await getCyclesForUser(user.id, supabase)
-
-  // A. Current Cycle & Status
-  const currentCycle = getCurrentCycle(cycles, todayStr)
-  const statusInfo = getCurrentCycleStatus(currentCycle, todayStr)
-
-  // B. Statistics
-  const avgCycleLength = calculateAverageCycleLength(cycles)
-  const avgPeriodDuration = calculateAveragePeriodDuration(cycles)
-  const expectedCycleLength = avgCycleLength || typicalCycleLength || 28
-
-  // C. Period Insights
-  const latestPeriod = getLatestPeriod(cycles)
-  const latestCycleStart = currentCycle?.start_date ?? onboardingStartDate
-  const estimatedNextPeriod = calculateEstimatedNextPeriod({
-    latestCycleStartDate: latestCycleStart,
-    averageCycleLength: avgCycleLength,
-    typicalCycleLength,
-    referenceDateStr: todayStr,
-    cycles,
-  })
-
   return (
     <div className="space-y-6 pb-8 max-w-4xl mx-auto">
       {/* Context Switcher for users with dual roles */}
@@ -144,36 +121,35 @@ export default async function DashboardPage() {
         </div>
       )}
 
-      {/* Current Cycle Card with Progress Visualizer & Predictions */}
-      <CurrentCycleCard
-        currentCycle={currentCycle}
-        statusInfo={statusInfo}
-        expectedCycleLength={expectedCycleLength}
-        expectedNoLaterThanDate={
-          estimatedNextPeriod?.windowEndDate || estimatedNextPeriod?.estimatedStartDate || null
-        }
-      />
+      {/* Streamed Cycle Summary & Compact Calendar */}
+      <Suspense fallback={<DashboardHeroCycleFallback />}>
+        <DashboardHeroCycleSection
+          userId={user.id}
+          todayStr={todayStr}
+          typicalCycleLength={typicalCycleLength}
+          onboardingStartDate={onboardingStartDate}
+        />
+      </Suspense>
 
-      {/* Direct Calendar Placement on Home */}
-      <CompactCalendar cycles={cycles} todayStr={todayStr} prediction={estimatedNextPeriod} />
-
-      {/* Quick Actions (Log Period dialog, Calendar, Cycles) */}
+      {/* Quick Actions (Log Period dialog, Calendar, Cycles) — immediate */}
       <DashboardQuickActions />
 
-      {/* Dedicated Daily Notes Entry */}
+      {/* Dedicated Daily Notes Entry — immediate */}
       <HomeNotesCard
         todayStr={todayStr}
         hasActivePartner={cycleContext.partnerInfo.hasActivePartner}
         partnerDisplayName={cycleContext.partnerInfo.displayName}
       />
 
-      {/* Period Insights: Last Period & Next Expected Period */}
-      <PeriodInsights
-        latestPeriod={latestPeriod}
-        periodCycle={cycles.find((cycle) => cycle.id === latestPeriod?.cycleId) ?? null}
-        estimatedNextPeriod={estimatedNextPeriod}
-        onboardingStartDate={onboardingStartDate}
-      />
+      {/* Period Insights: Last Period & Next Expected Period (reuses React.cache cycles) */}
+      <Suspense fallback={<DashboardPeriodInsightsFallback />}>
+        <DashboardPeriodInsightsSection
+          userId={user.id}
+          todayStr={todayStr}
+          typicalCycleLength={typicalCycleLength}
+          onboardingStartDate={onboardingStartDate}
+        />
+      </Suspense>
 
       {/* Daily Observations: Today's Symptoms */}
       <Suspense fallback={<Skeleton className="h-40 rounded-2xl" />}>
@@ -197,6 +173,99 @@ export default async function DashboardPage() {
         />
       )}
     </div>
+  )
+}
+
+function DashboardHeroCycleFallback() {
+  return (
+    <div className="space-y-6">
+      <Skeleton className="h-52 rounded-2xl" />
+      <Skeleton className="h-72 rounded-2xl" />
+    </div>
+  )
+}
+
+function DashboardPeriodInsightsFallback() {
+  return (
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <Skeleton className="h-32 rounded-2xl" />
+      <Skeleton className="h-32 rounded-2xl" />
+    </div>
+  )
+}
+
+async function DashboardHeroCycleSection({
+  userId,
+  todayStr,
+  typicalCycleLength,
+  onboardingStartDate,
+}: {
+  userId: string
+  todayStr: string
+  typicalCycleLength: number
+  onboardingStartDate: string | null
+}) {
+  const cycles = await getCyclesForUser(userId)
+
+  const currentCycle = getCurrentCycle(cycles, todayStr)
+  const statusInfo = getCurrentCycleStatus(currentCycle, todayStr)
+  const avgCycleLength = calculateAverageCycleLength(cycles)
+  const expectedCycleLength = avgCycleLength || typicalCycleLength || 28
+  const latestCycleStart = currentCycle?.start_date ?? onboardingStartDate
+  const estimatedNextPeriod = calculateEstimatedNextPeriod({
+    latestCycleStartDate: latestCycleStart,
+    averageCycleLength: avgCycleLength,
+    typicalCycleLength,
+    referenceDateStr: todayStr,
+    cycles,
+  })
+
+  return (
+    <>
+      <CurrentCycleCard
+        currentCycle={currentCycle}
+        statusInfo={statusInfo}
+        expectedCycleLength={expectedCycleLength}
+        expectedNoLaterThanDate={
+          estimatedNextPeriod?.windowEndDate || estimatedNextPeriod?.estimatedStartDate || null
+        }
+      />
+      <CompactCalendar cycles={cycles} todayStr={todayStr} prediction={estimatedNextPeriod} />
+    </>
+  )
+}
+
+async function DashboardPeriodInsightsSection({
+  userId,
+  todayStr,
+  typicalCycleLength,
+  onboardingStartDate,
+}: {
+  userId: string
+  todayStr: string
+  typicalCycleLength: number
+  onboardingStartDate: string | null
+}) {
+  const cycles = await getCyclesForUser(userId)
+  const currentCycle = getCurrentCycle(cycles, todayStr)
+  const avgCycleLength = calculateAverageCycleLength(cycles)
+  const latestPeriod = getLatestPeriod(cycles)
+  const latestCycleStart = currentCycle?.start_date ?? onboardingStartDate
+  const estimatedNextPeriod = calculateEstimatedNextPeriod({
+    latestCycleStartDate: latestCycleStart,
+    averageCycleLength: avgCycleLength,
+    typicalCycleLength,
+    referenceDateStr: todayStr,
+    cycles,
+  })
+
+  return (
+    <PeriodInsights
+      latestPeriod={latestPeriod}
+      periodCycle={cycles.find((cycle) => cycle.id === latestPeriod?.cycleId) ?? null}
+      estimatedNextPeriod={estimatedNextPeriod}
+      onboardingStartDate={onboardingStartDate}
+    />
   )
 }
 

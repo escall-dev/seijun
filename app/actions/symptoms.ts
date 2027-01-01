@@ -93,6 +93,22 @@ export async function getSymptomsAction(): Promise<SymptomRecord[]> {
 }
 
 /**
+ * Public Server Action: Fetch symptoms within a YYYY-MM-DD date window for authenticated user.
+ */
+export async function getSymptomsRangeAction(
+  startDate: string,
+  endDate: string
+): Promise<SymptomRecord[]> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+    return []
+  }
+  const user = await getAuthenticatedUser()
+  if (!user) return []
+  const supabase = await createClient()
+  return getSymptomsForUser(user.id, supabase, { startDate, endDate })
+}
+
+/**
  * Public Server Action: Fetch symptoms for a specific date.
  */
 export async function getSymptomsByDateAction(date: string): Promise<SymptomRecord[]> {

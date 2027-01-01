@@ -1,6 +1,6 @@
 import { createClient, getAuthenticatedUser } from "@/lib/supabase/server"
 import { getServerUserProfile } from "@/lib/server/profile"
-import { getPartnerConnectionState } from "@/lib/partner/service"
+import { getPartnerConnectionState, getSharingPreferences } from "@/lib/partner/service"
 import { redirect } from "next/navigation"
 import { PartnerSettingsView } from "@/components/partner/partner-settings-view"
 
@@ -29,5 +29,24 @@ export default async function PartnerSettingsPage() {
     redirect("/onboarding")
   }
 
-  return <PartnerSettingsView initialState={connectionRes.ok ? connectionRes.data : undefined} />
+  const initialState = connectionRes.ok ? connectionRes.data : undefined
+  let initialSharingPreferences = undefined
+
+  if (
+    initialState?.status === "active" &&
+    initialState.relationship?.role === "owner" &&
+    initialState.relationship.id
+  ) {
+    const prefsRes = await getSharingPreferences(supabase, user.id, initialState.relationship.id)
+    if (prefsRes.ok && prefsRes.data) {
+      initialSharingPreferences = prefsRes.data
+    }
+  }
+
+  return (
+    <PartnerSettingsView
+      initialState={initialState}
+      initialSharingPreferences={initialSharingPreferences}
+    />
+  )
 }

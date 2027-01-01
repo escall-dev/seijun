@@ -2,12 +2,18 @@
 
 import * as React from "react"
 import Link from "next/link"
+import dynamic from "next/dynamic"
 import { useRouter } from "next/navigation"
 import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import { NoteEditorDialog } from "@/components/notes/note-editor-dialog"
 import { BookOpen, Plus, ArrowRight } from "lucide-react"
+import { DialogLoadingFallback } from "@/components/ui/dialog-loading-fallback"
+
+const NoteEditorDialog = dynamic(
+  () => import("@/components/notes/note-editor-dialog").then((m) => m.NoteEditorDialog),
+  { ssr: false, loading: () => <DialogLoadingFallback /> }
+)
 
 interface HomeNotesCardProps {
   todayStr: string
@@ -22,6 +28,8 @@ export function HomeNotesCard({
 }: HomeNotesCardProps) {
   const router = useRouter()
   const [editorOpen, setEditorOpen] = React.useState(false)
+  const [editorMounted, setEditorMounted] = React.useState(false)
+  if (editorOpen && !editorMounted) setEditorMounted(true)
 
   const handleSuccess = () => {
     router.refresh()
@@ -79,14 +87,16 @@ export function HomeNotesCard({
         </CardContent>
       </Card>
 
-      <NoteEditorDialog
-        open={editorOpen}
-        onOpenChange={setEditorOpen}
-        defaultDate={todayStr}
-        isPartnerContext={false}
-        partnerDisplayName={partnerDisplayName || undefined}
-        onSuccess={handleSuccess}
-      />
+      {editorMounted && (
+        <NoteEditorDialog
+          open={editorOpen}
+          onOpenChange={setEditorOpen}
+          defaultDate={todayStr}
+          isPartnerContext={false}
+          partnerDisplayName={partnerDisplayName || undefined}
+          onSuccess={handleSuccess}
+        />
+      )}
     </>
   )
 }

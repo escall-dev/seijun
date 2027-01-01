@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useMemo, useState } from "react"
 import Link from "next/link"
 import { ChevronLeft, ChevronRight } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -17,7 +17,10 @@ export function CompactCalendar({ cycles, todayStr, prediction }: { cycles: Cycl
     const date = new Date(month.year, month.month + offset, 1)
     setMonth({ year: date.getFullYear(), month: date.getMonth() })
   }
-  const cells = getCalendarGrid({ ...month, cycles, todayStr })
+  const cells = useMemo(
+    () => getCalendarGrid({ year: month.year, month: month.month, cycles, todayStr }),
+    [month.year, month.month, cycles, todayStr]
+  )
   return (
     <Card className="p-4 space-y-3">
       <div className="flex items-center justify-between gap-2">

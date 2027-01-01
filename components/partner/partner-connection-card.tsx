@@ -12,7 +12,7 @@ import {
   declinePartnerInvitationByIdAction,
   revokePartnerRelationshipAction,
 } from "@/app/actions/partner"
-import type { PartnerConnectionState } from "@/lib/partner/types"
+import type { PartnerConnectionState, PartnerSharingPreferences } from "@/lib/partner/types"
 import { AddPartnerModal } from "@/components/partner/add-partner-modal"
 import { InvitationCancelledDialog } from "@/components/partner/invitation-cancelled-dialog"
 import { PartnerSharingSettingsCard } from "@/components/partner/partner-sharing-settings-card"
@@ -43,11 +43,13 @@ import {
 
 interface PartnerConnectionCardProps {
   initialState?: PartnerConnectionState
+  initialSharingPreferences?: PartnerSharingPreferences
   onStateChange?: (newState: PartnerConnectionState) => void
 }
 
 export function PartnerConnectionCard({
   initialState,
+  initialSharingPreferences,
   onStateChange,
 }: PartnerConnectionCardProps) {
   const router = useAppRouter()
@@ -506,6 +508,7 @@ export function PartnerConnectionCard({
       {status === "active" && state?.relationship?.role === "owner" && state.relationship.id && (
         <PartnerSharingSettingsCard
           relationshipId={state.relationship.id}
+          initialPreferences={initialSharingPreferences}
           partnerDisplayName={state.partner?.displayName}
           partnerUsername={state.partner?.username}
           partnerAvatarUrl={state.partner?.avatarUrl}

@@ -4,28 +4,47 @@ import { getSymptomValues } from "@/lib/symptoms/constants"
 
 import * as React from "react"
 import Link from "next/link"
+import dynamic from "next/dynamic"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import type { CycleRecord, FlowLevel } from "@/app/actions/cycles"
-import type { SymptomRecord } from "@/app/actions/symptoms"
-import type { DailyNoteRecord } from "@/app/actions/notes"
+import { getSymptomsRangeAction, type SymptomRecord } from "@/app/actions/symptoms"
+import { getDailyNotesRangeAction, type DailyNoteRecord } from "@/app/actions/notes"
 import {
   getCalendarGrid,
+  getCalendarWindowRange,
   getSelectedDateContext,
   getMonthName,
   formatShortDate,
   WEEK_DAYS,
   type CalendarDayCell,
 } from "@/lib/calculations/calendar-calculations"
+import {
+  createRangeFetchController,
+  getVisibleGridSpan,
+  replaceRangeItems,
+  type DateRange,
+} from "@/lib/calculations/calendar-range-cache"
 import { canEditNote } from "@/lib/notes/timeline"
 import { useUserProfile } from "@/lib/hooks/use-user-profile"
 import { getTodayDateString } from "@/lib/calculations/cycle-calculations"
 import { getSeverityLabel } from "@/lib/symptoms/constants"
-import { SymptomLogDialog } from "@/components/symptoms/symptom-log-dialog"
-import { NoteEditorDialog } from "@/components/notes/note-editor-dialog"
-import { PeriodLogDialog } from "@/components/cycles/period-log-dialog"
 import { useAppRouter } from "@/components/navigation/use-app-router"
+import { DialogLoadingFallback } from "@/components/ui/dialog-loading-fallback"
+
+const SymptomLogDialog = dynamic(
+  () => import("@/components/symptoms/symptom-log-dialog").then((m) => m.SymptomLogDialog),
+  { ssr: false, loading: () => <DialogLoadingFallback /> }
+)
+const NoteEditorDialog = dynamic(
+  () => import("@/components/notes/note-editor-dialog").then((m) => m.NoteEditorDialog),
+  { ssr: false, loading: () => <DialogLoadingFallback /> }
+)
+const PeriodLogDialog = dynamic(
+  () => import("@/components/cycles/period-log-dialog").then((m) => m.PeriodLogDialog),
+  { ssr: false, loading: () => <DialogLoadingFallback /> }
+)
 import {
   ChevronLeft,
   ChevronRight,
@@ -45,17 +64,24 @@ import { cn } from "@/lib/utils"
 interface CalendarViewProps {
   cycles: CycleRecord[]
   initialDate?: string // YYYY-MM-DD
+  initialRange?: DateRange
   symptoms?: SymptomRecord[]
   notes?: DailyNoteRecord[]
   isPartnerView?: boolean
   partnerDisplayName?: string
 }
 
+type RangeFetchPayload = {
+  symptoms: SymptomRecord[]
+  notes: DailyNoteRecord[]
+}
+
 export function CalendarView({
   cycles,
   initialDate,
-  symptoms = [],
-  notes = [],
+  initialRange,
+  symptoms: initialSymptoms = [],
+  notes: initialNotes = [],
   isPartnerView = false,
   partnerDisplayName,
 }: CalendarViewProps) {
@@ -66,6 +92,33 @@ export function CalendarView({
     initialDate || todayStr
   )
 
+  // Loaded symptoms & notes (seeded from SSR sliding window, expanded on demand)
+  const [symptoms, setSymptoms] = React.useState<SymptomRecord[]>(initialSymptoms)
+  const [notes, setNotes] = React.useState<DailyNoteRecord[]>(initialNotes)
+  const [prevInitialSymptoms, setPrevInitialSymptoms] = React.useState(initialSymptoms)
+  const [prevInitialNotes, setPrevInitialNotes] = React.useState(initialNotes)
+
+  if (initialSymptoms !== prevInitialSymptoms) {
+    setPrevInitialSymptoms(initialSymptoms)
+    setSymptoms((prev) => replaceRangeItems(prev, initialSymptoms, initialRange))
+  }
+  if (initialNotes !== prevInitialNotes) {
+    setPrevInitialNotes(initialNotes)
+    setNotes((prev) => replaceRangeItems(prev, initialNotes, initialRange))
+  }
+
+  const isMountedRef = React.useRef(true)
+  React.useEffect(() => {
+    isMountedRef.current = true
+    return () => {
+      isMountedRef.current = false
+    }
+  }, [])
+
+  const [rangeController] = React.useState(() =>
+    createRangeFetchController<RangeFetchPayload>(initialRange ? [initialRange] : [])
+  )
+
   // Calendar month/year navigation state
   const [viewDate, setViewDate] = React.useState<Date>(() => {
     const base = initialDate ? new Date(initialDate + "T00:00:00") : new Date()
@@ -74,6 +127,41 @@ export function CalendarView({
 
   const viewYear = viewDate.getFullYear()
   const viewMonth = viewDate.getMonth()
+
+  const fetchWindowPayload = React.useCallback(
+    async (windowRange: DateRange): Promise<RangeFetchPayload> => {
+      const [fetchedSymptoms, fetchedNotes] = await Promise.all([
+        isPartnerView
+          ? Promise.resolve<SymptomRecord[]>([])
+          : getSymptomsRangeAction(windowRange.startDate, windowRange.endDate),
+        getDailyNotesRangeAction(windowRange.startDate, windowRange.endDate, isPartnerView),
+      ])
+      return { symptoms: fetchedSymptoms, notes: fetchedNotes }
+    },
+    [isPartnerView]
+  )
+
+  const applyWindowPayload = React.useCallback(
+    (windowRange: DateRange, payload: RangeFetchPayload) => {
+      if (!isPartnerView) {
+        setSymptoms((prev) => replaceRangeItems(prev, payload.symptoms, windowRange))
+      }
+      setNotes((prev) => replaceRangeItems(prev, payload.notes, windowRange))
+    },
+    [isPartnerView]
+  )
+
+  const refreshActiveWindow = React.useCallback(() => {
+    router.refresh()
+    if (!initialRange) return
+    const activeWindow = getCalendarWindowRange(viewYear, viewMonth, 3)
+    void rangeController.invalidateAndRefetch({
+      windowRange: activeWindow,
+      fetcher: fetchWindowPayload,
+      onApply: applyWindowPayload,
+      isMounted: () => isMountedRef.current,
+    })
+  }, [router, initialRange, rangeController, viewYear, viewMonth, fetchWindowPayload, applyWindowPayload])
 
   const handlePrevMonth = () => {
     setViewDate(new Date(viewYear, viewMonth - 1, 1))
@@ -108,6 +196,22 @@ export function CalendarView({
     })
   }, [viewYear, viewMonth, cycles, todayStr])
 
+  // On-demand range fetch covering the complete visible grid span (including adjacent-month cells)
+  React.useEffect(() => {
+    if (!initialRange) return
+    const visibleSpan = getVisibleGridSpan(gridCells)
+    if (!visibleSpan) return
+
+    void rangeController.ensureSpanLoaded({
+      spanStart: visibleSpan.startDate,
+      spanEnd: visibleSpan.endDate,
+      windowRange: getCalendarWindowRange(viewYear, viewMonth, 3),
+      fetcher: fetchWindowPayload,
+      onApply: applyWindowPayload,
+      isMounted: () => isMountedRef.current,
+    })
+  }, [gridCells, viewYear, viewMonth, initialRange, rangeController, fetchWindowPayload, applyWindowPayload])
+
   // Compute selected date context
   const selectedContext = React.useMemo(() => {
     return getSelectedDateContext({
@@ -127,9 +231,14 @@ export function CalendarView({
     return symptoms.filter((s) => s.date === selectedDateStr)
   }, [symptoms, selectedDateStr])
 
-  // Symptom log dialog for calendar "Add Symptom" action
+  // Symptom log & period dialogs (sticky mount after first open to preserve close animations)
   const [symptomLogOpen, setSymptomLogOpen] = React.useState(false)
+  const [symptomLogMounted, setSymptomLogMounted] = React.useState(false)
   const [periodEditOpen, setPeriodEditOpen] = React.useState(false)
+  const [periodEditMounted, setPeriodEditMounted] = React.useState(false)
+
+  if (symptomLogOpen && !symptomLogMounted) setSymptomLogMounted(true)
+  if (periodEditOpen && !periodEditMounted) setPeriodEditMounted(true)
 
   // Build set of dates that have daily note records for the note dot indicator
   const noteDateSet = React.useMemo(() => {
@@ -147,9 +256,12 @@ export function CalendarView({
       })
   }, [notes, selectedDateStr])
 
-  // Note editor dialog state
+  // Note editor dialog state (sticky mount after first open to preserve close animations)
   const [noteEditorOpen, setNoteEditorOpen] = React.useState(false)
+  const [noteEditorMounted, setNoteEditorMounted] = React.useState(false)
   const [editingNote, setEditingNote] = React.useState<DailyNoteRecord | null>(null)
+
+  if (noteEditorOpen && !noteEditorMounted) setNoteEditorMounted(true)
 
   const monthTitle = `${getMonthName(viewMonth)} ${viewYear}`
 
@@ -698,29 +810,37 @@ export function CalendarView({
         </CardContent>
       </Card>
 
-      {/* Symptom Log Dialog (opened from calendar selected date) */}
-      <SymptomLogDialog
-        open={symptomLogOpen}
-        onOpenChange={setSymptomLogOpen}
-        defaultDate={selectedDateStr}
-        onSuccess={() => { /* router.refresh() handled via revalidatePath server-side */ }}
-      />
+      {/* Symptom Log Dialog (lazy-loaded on first open, kept mounted for close animations) */}
+      {symptomLogMounted && (
+        <SymptomLogDialog
+          open={symptomLogOpen}
+          onOpenChange={setSymptomLogOpen}
+          defaultDate={selectedDateStr}
+          onSuccess={refreshActiveWindow}
+        />
+      )}
 
-      {/* Daily Note Editor Dialog (opened from calendar selected date) */}
-      <NoteEditorDialog
-        open={noteEditorOpen}
-        onOpenChange={setNoteEditorOpen}
-        noteToEdit={editingNote}
-        defaultDate={selectedDateStr}
-        existingNotes={notes}
-        onSuccess={() => { /* router.refresh() handled via revalidatePath server-side */ }}
-      />
-      <PeriodLogDialog
-        open={periodEditOpen}
-        onOpenChange={setPeriodEditOpen}
-        cycleToEdit={selectedContext.cycle}
-        onSuccess={() => router.refresh()}
-      />
+      {/* Daily Note Editor Dialog (lazy-loaded on first open, kept mounted for close animations) */}
+      {noteEditorMounted && (
+        <NoteEditorDialog
+          open={noteEditorOpen}
+          onOpenChange={setNoteEditorOpen}
+          noteToEdit={editingNote}
+          defaultDate={selectedDateStr}
+          existingNotes={notes}
+          onSuccess={refreshActiveWindow}
+        />
+      )}
+
+      {/* Period Log Dialog (lazy-loaded on first open, kept mounted for close animations) */}
+      {periodEditMounted && (
+        <PeriodLogDialog
+          open={periodEditOpen}
+          onOpenChange={setPeriodEditOpen}
+          cycleToEdit={selectedContext.cycle}
+          onSuccess={() => router.refresh()}
+        />
+      )}
     </div>
   )
 }

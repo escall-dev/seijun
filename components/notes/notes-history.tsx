@@ -1,15 +1,24 @@
 "use client"
 
 import * as React from "react"
+import dynamic from "next/dynamic"
 import { getOlderNotesAction } from "@/app/actions/notes"
 import { groupNotesByDate, canEditNote, getNoteAuthorLabel } from "@/lib/notes/timeline"
 import { getTodayDateString } from "@/lib/calculations/cycle-calculations"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
-import { NoteEditorDialog } from "@/components/notes/note-editor-dialog"
-import { NoteDeleteDialog } from "@/components/notes/note-delete-dialog"
 import type { DailyNoteRecord } from "@/app/actions/notes"
+import { DialogLoadingFallback } from "@/components/ui/dialog-loading-fallback"
+
+const NoteEditorDialog = dynamic(
+  () => import("@/components/notes/note-editor-dialog").then((m) => m.NoteEditorDialog),
+  { ssr: false, loading: () => <DialogLoadingFallback /> }
+)
+const NoteDeleteDialog = dynamic(
+  () => import("@/components/notes/note-delete-dialog").then((m) => m.NoteDeleteDialog),
+  { ssr: false, loading: () => <DialogLoadingFallback /> }
+)
 import {
   BookOpen,
   Plus,
@@ -268,16 +277,28 @@ export function NotesHistory({
 }: NotesHistoryProps) {
   const [older, setOlder] = React.useState<{ own: DailyNoteRecord[]; partner: DailyNoteRecord[] }>({ own: [], partner: [] })
   const [cursors, setCursors] = React.useState({ own: ownCursor, partner: partnerCursor })
+  const [prevSnapshot, setPrevSnapshot] = React.useState(snapshot)
   const [loadingOlder, setLoadingOlder] = React.useState(false)
   const [pageError, setPageError] = React.useState<string | null>(null)
+
+  // Reset pagination state cleanly when fresh SSR snapshot arrives without remounting NotesHistory
+  if (snapshot !== prevSnapshot) {
+    setPrevSnapshot(snapshot)
+    setOlder({ own: [], partner: [] })
+    setCursors({ own: ownCursor, partner: partnerCursor })
+  }
 
   // Tab state for Cycle Owner when partner notes exist or partner is active
   const showTabs = !isPartnerContext && (hasActivePartner || partnerNotes.length > 0)
   const [activeTab, setActiveTab] = React.useState<"own" | "partner">(initialTab)
 
   const [editorOpen, setEditorOpen] = React.useState(false)
+  const [editorMounted, setEditorMounted] = React.useState(false)
   const [editTarget, setEditTarget] = React.useState<DailyNoteRecord | null>(null)
   const [deleteTarget, setDeleteTarget] = React.useState<DailyNoteRecord | null>(null)
+  const [deleteMounted, setDeleteMounted] = React.useState(false)
+  if (editorOpen && !editorMounted) setEditorMounted(true)
+  if (deleteTarget && !deleteMounted) setDeleteMounted(true)
 
   const activeNotes = React.useMemo(() => isPartnerContext
     ? [...notes, ...older.own]
@@ -446,25 +467,29 @@ export function NotesHistory({
 
       {pageError && <p role="alert" className="text-sm text-destructive">{pageError}</p>}
       {cursors[isPartnerContext ? "own" : activeTab] && <Button variant="outline" disabled={loadingOlder} onClick={loadOlder}>{loadingOlder ? "Loading older dates…" : "Load older dates"}</Button>}
-      {/* Note Editor Modal */}
-      <NoteEditorDialog
-        open={editorOpen}
-        onOpenChange={setEditorOpen}
-        noteToEdit={editTarget}
-        existingNotes={activeNotes}
-        isPartnerContext={isPartnerContext}
-        partnerDisplayName={partnerDisplayName}
-        onSuccess={handleSuccess}
-      />
+      {/* Note Editor Modal (lazy-loaded on first open, kept mounted for close animations) */}
+      {editorMounted && (
+        <NoteEditorDialog
+          open={editorOpen}
+          onOpenChange={setEditorOpen}
+          noteToEdit={editTarget}
+          existingNotes={activeNotes}
+          isPartnerContext={isPartnerContext}
+          partnerDisplayName={partnerDisplayName}
+          onSuccess={handleSuccess}
+        />
+      )}
 
-      {/* Note Delete Confirmation Modal */}
-      <NoteDeleteDialog
-        open={Boolean(deleteTarget)}
-        onOpenChange={(open) => !open && setDeleteTarget(null)}
-        note={deleteTarget}
-        isPartnerContext={isPartnerContext}
-        onSuccess={handleSuccess}
-      />
+      {/* Note Delete Confirmation Modal (lazy-loaded on first open, kept mounted for close animations) */}
+      {deleteMounted && (
+        <NoteDeleteDialog
+          open={Boolean(deleteTarget)}
+          onOpenChange={(open) => !open && setDeleteTarget(null)}
+          note={deleteTarget}
+          isPartnerContext={isPartnerContext}
+          onSuccess={handleSuccess}
+        />
+      )}
     </div>
   )
 }

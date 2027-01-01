@@ -4,15 +4,20 @@ import * as React from "react"
 import { SettingsPageHeader } from "@/components/settings/settings-page-header"
 import { PartnerConnectionCard } from "@/components/partner/partner-connection-card"
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card"
-import type { PartnerConnectionState } from "@/lib/partner/types"
-import { HeartHandshake, ShieldCheck, Lock, Users } from "lucide-react"
+import type { PartnerConnectionState, PartnerSharingPreferences } from "@/lib/partner/types"
+import { HeartHandshake, Lock, Users } from "lucide-react"
 
 interface PartnerSettingsViewProps {
   initialState?: PartnerConnectionState
+  initialSharingPreferences?: PartnerSharingPreferences
   onBack?: () => void
 }
 
-export function PartnerSettingsView({ initialState, onBack }: PartnerSettingsViewProps) {
+export function PartnerSettingsView({
+  initialState,
+  initialSharingPreferences,
+  onBack,
+}: PartnerSettingsViewProps) {
   return (
     <div className="space-y-6 max-w-2xl mx-auto pb-12 animate-in fade-in duration-150">
       <SettingsPageHeader
@@ -24,7 +29,10 @@ export function PartnerSettingsView({ initialState, onBack }: PartnerSettingsVie
       />
 
       {/* Main Connection State Card */}
-      <PartnerConnectionCard initialState={initialState} />
+      <PartnerConnectionCard
+        initialState={initialState}
+        initialSharingPreferences={initialSharingPreferences}
+      />
 
       {/* Architecture & Guarantees Section */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-2">

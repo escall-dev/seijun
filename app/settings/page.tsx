@@ -1,4 +1,4 @@
-import { createClient, getAuthenticatedUser } from "@/lib/supabase/server"
+import { getAuthenticatedUser } from "@/lib/supabase/server"
 import { getServerUserProfile } from "@/lib/server/profile"
 import { redirect } from "next/navigation"
 import { Badge } from "@/components/ui/badge"
@@ -20,8 +20,6 @@ export default async function SettingsPage() {
   if (!user) {
     redirect("/login")
   }
-
-  const supabase = await createClient()
 
   // Concurrently fetch profile settings and notification preferences
   const [profile, initialPreferences] = await Promise.all([

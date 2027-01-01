@@ -1,13 +1,19 @@
 "use client"
 
 import * as React from "react"
+import dynamic from "next/dynamic"
 import { useAppRouter } from "@/components/navigation/use-app-router"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { CycleCard } from "@/components/cycles/cycle-card"
-import { PeriodLogDialog } from "@/components/cycles/period-log-dialog"
 import type { CycleRecord } from "@/app/actions/cycles"
 import { Plus, History, Droplets } from "lucide-react"
+import { DialogLoadingFallback } from "@/components/ui/dialog-loading-fallback"
+
+const PeriodLogDialog = dynamic(
+  () => import("@/components/cycles/period-log-dialog").then((m) => m.PeriodLogDialog),
+  { ssr: false, loading: () => <DialogLoadingFallback /> }
+)
 
 interface CycleListProps {
   cycles: CycleRecord[]
@@ -16,6 +22,8 @@ interface CycleListProps {
 export function CycleList({ cycles }: CycleListProps) {
   const router = useAppRouter()
   const [logOpen, setLogOpen] = React.useState(false)
+  const [logMounted, setLogMounted] = React.useState(false)
+  if (logOpen && !logMounted) setLogMounted(true)
 
   const handleSuccess = (cycleId?: string) => {
     router.refresh()
@@ -91,12 +99,14 @@ export function CycleList({ cycles }: CycleListProps) {
         </div>
       )}
 
-      {/* Log Period Modal */}
-      <PeriodLogDialog
-        open={logOpen}
-        onOpenChange={setLogOpen}
-        onSuccess={handleSuccess}
-      />
+      {/* Log Period Modal (lazy-loaded on first open, kept mounted for close animations) */}
+      {logMounted && (
+        <PeriodLogDialog
+          open={logOpen}
+          onOpenChange={setLogOpen}
+          onSuccess={handleSuccess}
+        />
+      )}
     </div>
   )
 }

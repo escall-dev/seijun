@@ -83,6 +83,7 @@ export async function updateSession(request: NextRequest) {
     "/cycles",
     "/symptoms",
     "/notes",
+    "/notifications",
     "/settings",
     "/onboarding",
   ]

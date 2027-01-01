@@ -1143,24 +1143,27 @@ export async function getPartnerConnectionState(
       return { ok: false, error: "Authentication required to retrieve partner connection state." }
     }
 
-    // 1. Check for active relationship
-    const { data: activeRel, error: activeErr } = await supabase
-      .from("partner_relationships")
-      .select("id, status, owner_user_id, supporter_user_id, created_at, accepted_at, relationship_start_date")
-      .or(`owner_user_id.eq.${userId},supporter_user_id.eq.${userId}`)
-      .eq("status", "active")
-      .maybeSingle()
+    // 1. Concurrently check for active relationship and fetch user profile
+    const [activeRelRes, userProfileRes] = await Promise.all([
+      supabase
+        .from("partner_relationships")
+        .select("id, status, owner_user_id, supporter_user_id, created_at, accepted_at, relationship_start_date")
+        .or(`owner_user_id.eq.${userId},supporter_user_id.eq.${userId}`)
+        .eq("status", "active")
+        .maybeSingle(),
+      supabase
+        .from("profiles")
+        .select("affinity_display_format, display_name, username, avatar_url")
+        .eq("user_id", userId)
+        .maybeSingle(),
+    ])
 
+    const { data: activeRel, error: activeErr } = activeRelRes
     if (activeErr) {
       return { ok: false, error: "Error checking active relationship." }
     }
 
-    // Fetch user profile affinity format preference and identity
-    const { data: userProfile } = await supabase
-      .from("profiles")
-      .select("affinity_display_format, display_name, username, avatar_url")
-      .eq("user_id", userId)
-      .maybeSingle()
+    const userProfile = userProfileRes.data
 
     const currentUserInfo = userProfile
       ? {
@@ -1217,18 +1220,31 @@ export async function getPartnerConnectionState(
       }
     }
 
-    // 2. Check for outgoing pending invitation
-    const { data: outgoing, error: outErr } = await supabase
-      .from("partner_invitations")
-      .select("id, relationship_id, invitee_user_id, expires_at, status, created_at")
-      .eq("inviter_user_id", userId)
-      .eq("status", "pending")
-      .maybeSingle()
+    // 2 & 3. Concurrently check for outgoing and incoming pending invitations
+    const [outgoingRes, incomingRes] = await Promise.all([
+      supabase
+        .from("partner_invitations")
+        .select("id, relationship_id, invitee_user_id, expires_at, status, created_at")
+        .eq("inviter_user_id", userId)
+        .eq("status", "pending")
+        .maybeSingle(),
+      supabase
+        .from("partner_invitations")
+        .select("id, relationship_id, inviter_user_id, expires_at, token_hash, status, created_at")
+        .eq("invitee_user_id", userId)
+        .eq("status", "pending")
+        .maybeSingle(),
+    ])
+
+    const { data: outgoing, error: outErr } = outgoingRes
+    const { data: incoming, error: inErr } = incomingRes
 
     if (!outErr && outgoing) {
       if (isInvitationExpired(outgoing.expires_at)) {
-        await supabase.from("partner_invitations").update({ status: "expired" }).eq("id", outgoing.id)
-        await supabase.from("partner_relationships").update({ status: "expired" }).eq("id", outgoing.relationship_id)
+        await Promise.all([
+          supabase.from("partner_invitations").update({ status: "expired" }).eq("id", outgoing.id),
+          supabase.from("partner_relationships").update({ status: "expired" }).eq("id", outgoing.relationship_id),
+        ])
       } else {
         let inviteeUsername = ""
         let inviteeDisplayName = ""
@@ -1264,18 +1280,12 @@ export async function getPartnerConnectionState(
       }
     }
 
-    // 3. Check for incoming pending invitation
-    const { data: incoming, error: inErr } = await supabase
-      .from("partner_invitations")
-      .select("id, relationship_id, inviter_user_id, expires_at, token_hash, status, created_at")
-      .eq("invitee_user_id", userId)
-      .eq("status", "pending")
-      .maybeSingle()
-
     if (!inErr && incoming) {
       if (isInvitationExpired(incoming.expires_at)) {
-        await supabase.from("partner_invitations").update({ status: "expired" }).eq("id", incoming.id)
-        await supabase.from("partner_relationships").update({ status: "expired" }).eq("id", incoming.relationship_id)
+        await Promise.all([
+          supabase.from("partner_invitations").update({ status: "expired" }).eq("id", incoming.id),
+          supabase.from("partner_relationships").update({ status: "expired" }).eq("id", incoming.relationship_id),
+        ])
       } else {
         let inviterUsername = ""
         let inviterDisplayName = ""

@@ -41,6 +41,7 @@ import {
 
 interface PartnerSharingSettingsCardProps {
   relationshipId: string
+  initialPreferences?: PartnerSharingPreferences
   partnerDisplayName?: string
   partnerUsername?: string
   partnerAvatarUrl?: string | null
@@ -49,13 +50,25 @@ interface PartnerSharingSettingsCardProps {
 
 export function PartnerSharingSettingsCard({
   relationshipId,
+  initialPreferences,
   partnerDisplayName = "Partner",
   partnerUsername,
   partnerAvatarUrl,
   onRevoked,
 }: PartnerSharingSettingsCardProps) {
-  const [prefs, setPrefs] = React.useState<PartnerSharingPreferences | null>(null)
-  const [loading, setLoading] = React.useState(true)
+  const [prefs, setPrefs] = React.useState<PartnerSharingPreferences | null>(
+    initialPreferences ?? null
+  )
+  const [loading, setLoading] = React.useState(!initialPreferences)
+  const [prevInitialPrefs, setPrevInitialPrefs] = React.useState(initialPreferences)
+
+  if (initialPreferences !== prevInitialPrefs) {
+    setPrevInitialPrefs(initialPreferences)
+    if (initialPreferences && initialPreferences.relationship_id === relationshipId) {
+      setPrefs(initialPreferences)
+      setLoading(false)
+    }
+  }
   const [savingKey, setSavingKey] = React.useState<string | null>(null)
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null)
   const [successMsg, setSuccessMsg] = React.useState<string | null>(null)
@@ -87,26 +100,36 @@ export function PartnerSharingSettingsCard({
     )
   )
 
-  const loadPreferences = React.useCallback(async () => {
-    try {
-      setLoading(true)
-      setErrorMsg(null)
-      const res = await getPartnerSharingPreferencesAction(relationshipId)
-      if (res.ok && res.data) {
-        setPrefs(res.data)
-      } else {
-        setErrorMsg(res.error || "Failed to load partner preferences.")
-      }
-    } catch {
-      setErrorMsg("Error loading partner sharing preferences.")
-    } finally {
-      setLoading(false)
-    }
-  }, [relationshipId])
-
   React.useEffect(() => {
-    loadPreferences()
-  }, [loadPreferences])
+    if (initialPreferences && initialPreferences.relationship_id === relationshipId) {
+      return
+    }
+    let cancelled = false
+    getPartnerSharingPreferencesAction(relationshipId)
+      .then((res) => {
+        if (cancelled) return
+        if (res.ok && res.data) {
+          setPrefs(res.data)
+          setErrorMsg(null)
+        } else {
+          setErrorMsg(res.error || "Failed to load partner preferences.")
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setErrorMsg("Error loading partner sharing preferences.")
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false)
+        }
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [initialPreferences, relationshipId])
 
   const handleToggle = async (key: keyof PartnerSharingPreferences, value: boolean) => {
     if (!prefs) return

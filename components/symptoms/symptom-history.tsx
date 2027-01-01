@@ -3,14 +3,23 @@
 import { getSymptomValues } from "@/lib/symptoms/constants"
 
 import * as React from "react"
+import dynamic from "next/dynamic"
 import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import { SymptomLogDialog } from "@/components/symptoms/symptom-log-dialog"
-import { SymptomDeleteDialog } from "@/components/symptoms/symptom-delete-dialog"
 import type { SymptomRecord } from "@/app/actions/symptoms"
 import { getSeverityLabel } from "@/lib/symptoms/constants"
 import { Activity, Plus, Pencil, Trash2, Stethoscope } from "lucide-react"
+import { DialogLoadingFallback } from "@/components/ui/dialog-loading-fallback"
+
+const SymptomLogDialog = dynamic(
+  () => import("@/components/symptoms/symptom-log-dialog").then((m) => m.SymptomLogDialog),
+  { ssr: false, loading: () => <DialogLoadingFallback /> }
+)
+const SymptomDeleteDialog = dynamic(
+  () => import("@/components/symptoms/symptom-delete-dialog").then((m) => m.SymptomDeleteDialog),
+  { ssr: false, loading: () => <DialogLoadingFallback /> }
+)
 
 interface SymptomHistoryProps {
   symptoms: SymptomRecord[]
@@ -48,10 +57,12 @@ function groupByDate(symptoms: SymptomRecord[]): [string, SymptomRecord[]][] {
 export function SymptomHistory({ symptoms }: SymptomHistoryProps) {
   const router = useRouter()
   const [logOpen, setLogOpen] = React.useState(false)
+  const [logMounted, setLogMounted] = React.useState(false)
+  if (logOpen && !logMounted) setLogMounted(true)
   const [editTarget, setEditTarget] = React.useState<SymptomRecord | null>(null)
   const [deleteTarget, setDeleteTarget] = React.useState<SymptomRecord | null>(null)
 
-  const dateGroups = groupByDate(symptoms)
+  const dateGroups = React.useMemo(() => groupByDate(symptoms), [symptoms])
 
   const handleSuccess = () => {
     router.refresh()
@@ -177,13 +188,15 @@ export function SymptomHistory({ symptoms }: SymptomHistoryProps) {
         </div>
       )}
 
-      {/* Log / Edit Dialog */}
-      <SymptomLogDialog
-        open={logOpen}
-        onOpenChange={(open) => { setLogOpen(open); if (!open) setEditTarget(null) }}
-        symptomToEdit={editTarget}
-        onSuccess={handleSuccess}
-      />
+      {/* Log / Edit Dialog (lazy-loaded on first open, kept mounted for close animations) */}
+      {logMounted && (
+        <SymptomLogDialog
+          open={logOpen}
+          onOpenChange={(open) => { setLogOpen(open); if (!open) setEditTarget(null) }}
+          symptomToEdit={editTarget}
+          onSuccess={handleSuccess}
+        />
+      )}
 
       {/* Delete Confirmation Dialog */}
       {deleteTarget && (

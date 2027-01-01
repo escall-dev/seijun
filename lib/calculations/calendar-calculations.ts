@@ -97,6 +97,49 @@ export function calculateCycleDayForDate(cycleStartDate: string, dateStr: string
 }
 
 /**
+ * Computes a sliding date window [startDate, endDate] covering ±radiusMonths
+ * around the given 0-indexed month.
+ */
+export function getCalendarWindowRange(
+  year: number,
+  month: number,
+  radiusMonths = 3
+): { startDate: string; endDate: string } {
+  const start = new Date(year, month - radiusMonths, 1)
+  const end = new Date(year, month + radiusMonths + 1, 0)
+  return {
+    startDate: formatDateToString(start),
+    endDate: formatDateToString(end),
+  }
+}
+
+/**
+ * Internal helper: finds the cycle containing dateStr from an already ascending-sorted
+ * cycles array without re-cloning or re-sorting on every calendar cell.
+ */
+function findCycleInSorted(
+  sortedCycles: CycleRecord[],
+  dateStr: string,
+  todayStr: string
+): CycleRecord | null {
+  if (sortedCycles.length === 0) return null
+  if (dateStr > todayStr) return null
+  if (dateStr < sortedCycles[0].start_date) return null
+
+  for (let i = 0; i < sortedCycles.length; i++) {
+    const cycle = sortedCycles[i]
+    const nextCycle = sortedCycles[i + 1]
+    if (dateStr >= cycle.start_date) {
+      if (!nextCycle || dateStr < nextCycle.start_date) {
+        return cycle
+      }
+    }
+  }
+
+  return null
+}
+
+/**
  * Determines which known cycle contains the specified date.
  *
  * Rules:
@@ -117,22 +160,7 @@ export function getCycleForDate(
 
   // Sort cycles ascending chronologically
   const sorted = [...cycles].sort((a, b) => (a.start_date > b.start_date ? 1 : -1))
-
-  // Date is before tracked history
-  if (dateStr < sorted[0].start_date) return null
-
-  for (let i = 0; i < sorted.length; i++) {
-    const cycle = sorted[i]
-    const nextCycle = sorted[i + 1]
-
-    if (dateStr >= cycle.start_date) {
-      if (!nextCycle || dateStr < nextCycle.start_date) {
-        return cycle
-      }
-    }
-  }
-
-  return null
+  return findCycleInSorted(sorted, dateStr, todayStr)
 }
 
 /**
@@ -179,6 +207,12 @@ export function getCalendarGrid(params: {
     periodDaysMap.set(pd.date, pd)
   }
 
+  // Sort cycles once for the entire 35-42 cell month grid instead of per cell
+  const sortedCycles =
+    cycles && cycles.length > 0
+      ? [...cycles].sort((a, b) => (a.start_date > b.start_date ? 1 : -1))
+      : []
+
   const daysInMonth = new Date(year, month + 1, 0).getDate()
   const firstDayOfWeek = new Date(year, month, 1).getDay() // 0 = Sunday
 
@@ -194,7 +228,7 @@ export function getCalendarGrid(params: {
       const prevDate = new Date(year, month - 1, day)
       const dateStr = formatDateToString(prevDate)
       const periodDay = periodDaysMap.get(dateStr) ?? null
-      const cycle = getCycleForDate(cycles, dateStr, todayStr)
+      const cycle = findCycleInSorted(sortedCycles, dateStr, todayStr)
       const cycleDay = cycle ? calculateCycleDayForDate(cycle.start_date, dateStr) : null
 
       cells.push({
@@ -215,7 +249,7 @@ export function getCalendarGrid(params: {
     const currentDate = new Date(year, month, day)
     const dateStr = formatDateToString(currentDate)
     const periodDay = periodDaysMap.get(dateStr) ?? null
-    const cycle = getCycleForDate(cycles, dateStr, todayStr)
+    const cycle = findCycleInSorted(sortedCycles, dateStr, todayStr)
     const cycleDay = cycle ? calculateCycleDayForDate(cycle.start_date, dateStr) : null
 
     cells.push({
@@ -239,7 +273,7 @@ export function getCalendarGrid(params: {
     const nextDate = new Date(year, month + 1, day)
     const dateStr = formatDateToString(nextDate)
     const periodDay = periodDaysMap.get(dateStr) ?? null
-    const cycle = getCycleForDate(cycles, dateStr, todayStr)
+    const cycle = findCycleInSorted(sortedCycles, dateStr, todayStr)
     const cycleDay = cycle ? calculateCycleDayForDate(cycle.start_date, dateStr) : null
 
     cells.push({
@@ -277,13 +311,16 @@ export function getSelectedDateContext(params: {
   const isPeriodDay = Boolean(periodDay)
   const flow: FlowLevel | null = periodDay ? periodDay.flow : null
 
-  // Check earliest cycle start date
-  const sortedCycles = [...cycles].sort((a, b) => (a.start_date > b.start_date ? 1 : -1))
+  // Check earliest cycle start date (single sort reused for cycle attribution)
+  const sortedCycles =
+    cycles && cycles.length > 0
+      ? [...cycles].sort((a, b) => (a.start_date > b.start_date ? 1 : -1))
+      : []
   const earliestStart = sortedCycles.length > 0 ? sortedCycles[0].start_date : null
   const isBeforeHistory = earliestStart !== null && selectedDateStr < earliestStart
 
   // Cycle attribution
-  const cycle = getCycleForDate(cycles, selectedDateStr, todayStr)
+  const cycle = findCycleInSorted(sortedCycles, selectedDateStr, todayStr)
   const cycleDay = cycle ? calculateCycleDayForDate(cycle.start_date, selectedDateStr) : null
 
   // Check if this date is the initial tracking start date

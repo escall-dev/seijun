@@ -103,6 +103,37 @@ export async function getDailyNotesAction(): Promise<DailyNoteRecord[]> {
 }
 
 /**
+ * Public Server Action: Fetch daily notes within a YYYY-MM-DD date window.
+ * Supports partner calendar view only when server-side partner sharing authorization permits daily notes.
+ */
+export async function getDailyNotesRangeAction(
+  startDate: string,
+  endDate: string,
+  isPartnerView = false
+): Promise<DailyNoteRecord[]> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+    return []
+  }
+  const user = await getAuthenticatedUser()
+  if (!user) return []
+  const supabase = await createClient()
+
+  if (isPartnerView) {
+    const cycleContext = await resolveServerCycleContext(supabase, user.id, "partner")
+    if (
+      !cycleContext.isPartnerContext ||
+      !cycleContext.partnerInfo.hasActivePartner ||
+      !cycleContext.permissions.hasDailyNotes
+    ) {
+      return []
+    }
+    return getDailyNotesForUser(cycleContext.activeUserId, supabase, { startDate, endDate })
+  }
+
+  return getDailyNotesForUser(user.id, supabase, { startDate, endDate })
+}
+
+/**
  * Public Server Action: Fetch all daily notes for a specific date, newest first.
  */
 export async function getDailyNotesByDateAction(

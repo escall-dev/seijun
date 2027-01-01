@@ -2,17 +2,27 @@
 
 import * as React from "react"
 import Link from "next/link"
+import dynamic from "next/dynamic"
 import { useAppRouter } from "@/components/navigation/use-app-router"
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import { PeriodLogDialog } from "@/components/cycles/period-log-dialog"
-import { DeleteCycleDialog } from "@/components/cycles/delete-cycle-dialog"
 import {
   type CycleRecord,
   type FlowLevel,
   updatePeriodDayFlowAction,
 } from "@/app/actions/cycles"
+
+import { DialogLoadingFallback } from "@/components/ui/dialog-loading-fallback"
+
+const PeriodLogDialog = dynamic(
+  () => import("@/components/cycles/period-log-dialog").then((m) => m.PeriodLogDialog),
+  { ssr: false, loading: () => <DialogLoadingFallback /> }
+)
+const DeleteCycleDialog = dynamic(
+  () => import("@/components/cycles/delete-cycle-dialog").then((m) => m.DeleteCycleDialog),
+  { ssr: false, loading: () => <DialogLoadingFallback /> }
+)
 import {
   ArrowLeft,
   Calendar,
@@ -56,7 +66,11 @@ function formatShortDate(dateStr: string): string {
 export function CycleDetailView({ cycle }: CycleDetailViewProps) {
   const router = useAppRouter()
   const [editOpen, setEditOpen] = React.useState(false)
+  const [editMounted, setEditMounted] = React.useState(false)
   const [deleteOpen, setDeleteOpen] = React.useState(false)
+  const [deleteMounted, setDeleteMounted] = React.useState(false)
+  if (editOpen && !editMounted) setEditMounted(true)
+  if (deleteOpen && !deleteMounted) setDeleteMounted(true)
   const [updatingDayId, setUpdatingDayId] = React.useState<string | null>(null)
 
   const isOngoing = !cycle.cycle_end_date
@@ -286,21 +300,25 @@ export function CycleDetailView({ cycle }: CycleDetailViewProps) {
         </Card>
       )}
 
-      {/* Edit Cycle Dialog */}
-      <PeriodLogDialog
-        open={editOpen}
-        onOpenChange={setEditOpen}
-        cycleToEdit={cycle}
-        onSuccess={() => router.refresh()}
-      />
+      {/* Edit Cycle Dialog (lazy-loaded on first open, kept mounted for close animations) */}
+      {editMounted && (
+        <PeriodLogDialog
+          open={editOpen}
+          onOpenChange={setEditOpen}
+          cycleToEdit={cycle}
+          onSuccess={() => router.refresh()}
+        />
+      )}
 
-      {/* Delete Cycle Confirmation Dialog */}
-      <DeleteCycleDialog
-        open={deleteOpen}
-        onOpenChange={setDeleteOpen}
-        cycleId={cycle.id}
-        onDeleted={handleDeleted}
-      />
+      {/* Delete Cycle Confirmation Dialog (lazy-loaded on first open, kept mounted for close animations) */}
+      {deleteMounted && (
+        <DeleteCycleDialog
+          open={deleteOpen}
+          onOpenChange={setDeleteOpen}
+          cycleId={cycle.id}
+          onDeleted={handleDeleted}
+        />
+      )}
     </div>
   )
 }

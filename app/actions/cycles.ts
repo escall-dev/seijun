@@ -1,5 +1,6 @@
 "use server"
 
+import { cache } from "react"
 import { createClient, getAuthenticatedUser } from "@/lib/supabase/server"
 import { getServerUserProfile } from "@/lib/server/profile"
 import { calculateDaysBetween, calculateInclusiveDays, getRecordedCycleEnd, getTodayDateString, isValidDateString } from "@/lib/calculations/cycle-calculations"
@@ -149,7 +150,7 @@ export async function ensureInitialCycleAction(): Promise<void> {
  * Bypasses initialization queries if cycles exist.
  * If user has 0 cycles, checks and initializes from onboarding data on demand.
  */
-export async function getCyclesForUser(
+async function fetchCyclesForUserImpl(
   userId: string,
   customClient?: Awaited<ReturnType<typeof createClient>>
 ): Promise<CycleRecord[]> {
@@ -251,6 +252,25 @@ export async function getCyclesForUser(
   return computedCycles.reverse()
 }
 
+const getCyclesForUserCached = cache(async (userId: string): Promise<CycleRecord[]> => {
+  return fetchCyclesForUserImpl(userId)
+})
+
+/**
+ * Internal: Fetch all cycles for a specific authenticated user.
+ * When called without a customClient (read-only RSC paths), deduplicates via React.cache().
+ * When called with a customClient (e.g. post-mutation reminder sync), always reads fresh data.
+ */
+export async function getCyclesForUser(
+  userId: string,
+  customClient?: Awaited<ReturnType<typeof createClient>>
+): Promise<CycleRecord[]> {
+  if (!customClient) {
+    return getCyclesForUserCached(userId)
+  }
+  return fetchCyclesForUserImpl(userId, customClient)
+}
+
 /**
  * 2. Public Server Action: Get all cycles for authenticated user with computed cycle lengths.
  */
@@ -271,10 +291,10 @@ export async function getCycleByIdForUser(
 ): Promise<CycleRecord | null> {
   const supabase = customClient || (await createClient())
 
-  // Fetch target cycle verifying user ownership
+  // Fetch target cycle verifying user ownership (explicit columns)
   const { data: cycle, error } = await supabase
     .from("cycles")
-    .select("*")
+    .select("id, user_id, start_date, end_date, cycle_length, period_duration, notes, created_at, updated_at")
     .eq("id", cycleId)
     .eq("user_id", userId)
     .single()
@@ -285,7 +305,7 @@ export async function getCycleByIdForUser(
   const [periodDaysRes, nextCycleRes] = await Promise.all([
     supabase
       .from("period_days")
-      .select("*")
+      .select("id, cycle_id, user_id, date, flow, created_at")
       .eq("cycle_id", cycleId)
       .eq("user_id", userId)
       .order("date", { ascending: true }),

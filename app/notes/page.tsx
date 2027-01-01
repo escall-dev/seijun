@@ -37,10 +37,15 @@ export default async function NotesPage({ searchParams }: { searchParams: Promis
     : user.id
 
   const snapshot = new Date().toISOString()
+  const shouldLoadPartnerNotes =
+    !cycleContext.isPartnerContext && cycleContext.partnerInfo.hasActivePartner
+
   const [profile, ownPage, partnerPage] = await Promise.all([
     getServerUserProfile(user.id),
     loadNotesPage(targetUserId, cycleContext.isPartnerContext ? "all" : "own", null, snapshot),
-    cycleContext.isPartnerContext ? Promise.resolve(null) : loadNotesPage(targetUserId, "partner", null, snapshot),
+    shouldLoadPartnerNotes
+      ? loadNotesPage(targetUserId, "partner", null, snapshot)
+      : Promise.resolve(null),
   ])
 
   if (profile && profile.onboarding_completed === false) {
@@ -95,7 +100,7 @@ export default async function NotesPage({ searchParams }: { searchParams: Promis
       {ownPage.migrationRequired && <p role="status" className="max-w-2xl mx-auto rounded-xl border border-border p-3 text-sm text-muted-foreground">Your existing notes are available. Notes are temporarily read-only while the app update completes.</p>}
       <NotesHistory
         initialTab={query.tab === "partner" ? "partner" : "own"}
-        key={`${user.id}-${targetUserId}-${snapshot}`}
+        key={`${user.id}-${targetUserId}`}
         notes={ownNotes}
         ownCursor={ownPage.nextCursor}
         partnerCursor={partnerPage?.nextCursor ?? null}

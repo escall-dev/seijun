@@ -1,17 +1,44 @@
 "use client"
 
 import * as React from "react"
+import dynamic from "next/dynamic"
 import { SettingsItem } from "@/components/settings/settings-item"
 import { SettingsPageHeader } from "@/components/settings/settings-page-header"
-import { ProfileSettingsForm } from "@/components/settings/profile-settings-form"
-import { CycleSettingsForm } from "@/components/settings/cycle-settings-form"
-import { NotificationPreferencesCard } from "@/components/settings/notification-preferences"
-import { PushTestCard } from "@/components/settings/push-test-card"
-import { AppearanceSettingsView } from "@/components/settings/appearance-settings-view"
-import { PrivacySettingsView } from "@/components/settings/privacy-settings-view"
-import { AboutSettingsView } from "@/components/settings/about-settings-view"
-import { PartnerSettingsView } from "@/components/partner/partner-settings-view"
+import { SettingsSubpageSkeleton } from "@/components/settings/settings-subpage-skeleton"
 import { LogoutButton } from "@/components/auth/logout-button"
+
+const ProfileSettingsForm = dynamic(
+  () => import("@/components/settings/profile-settings-form").then((m) => m.ProfileSettingsForm),
+  { loading: () => <SettingsSubpageSkeleton variant="profile" /> }
+)
+const CycleSettingsForm = dynamic(
+  () => import("@/components/settings/cycle-settings-form").then((m) => m.CycleSettingsForm),
+  { loading: () => <SettingsSubpageSkeleton variant="cycle" /> }
+)
+const NotificationPreferencesCard = dynamic(
+  () => import("@/components/settings/notification-preferences").then((m) => m.NotificationPreferencesCard),
+  { loading: () => <SettingsSubpageSkeleton variant="notifications" /> }
+)
+const PushTestCard = dynamic(
+  () => import("@/components/settings/push-test-card").then((m) => m.PushTestCard),
+  { ssr: false }
+)
+const AppearanceSettingsView = dynamic(
+  () => import("@/components/settings/appearance-settings-view").then((m) => m.AppearanceSettingsView),
+  { loading: () => <SettingsSubpageSkeleton variant="appearance" /> }
+)
+const PrivacySettingsView = dynamic(
+  () => import("@/components/settings/privacy-settings-view").then((m) => m.PrivacySettingsView),
+  { loading: () => <SettingsSubpageSkeleton variant="privacy" /> }
+)
+const AboutSettingsView = dynamic(
+  () => import("@/components/settings/about-settings-view").then((m) => m.AboutSettingsView),
+  { loading: () => <SettingsSubpageSkeleton variant="about" /> }
+)
+const PartnerSettingsView = dynamic(
+  () => import("@/components/partner/partner-settings-view").then((m) => m.PartnerSettingsView),
+  { loading: () => <SettingsSubpageSkeleton variant="partner" /> }
+)
 import { Badge } from "@/components/ui/badge"
 import { Avatar } from "@/components/ui/avatar"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog"
@@ -145,6 +172,7 @@ export function SettingsMenu({
       sectionTimerRef.current = null
     }
 
+    setShowSectionSpinner(false)
     // Set 200ms threshold timer: only if section takes > 200ms will spinner display
     sectionTimerRef.current = setTimeout(() => {
       setShowSectionSpinner(true)
@@ -162,12 +190,9 @@ export function SettingsMenu({
   }
 
   React.useEffect(() => {
-    if (!isPendingSection) {
-      if (sectionTimerRef.current) {
-        clearTimeout(sectionTimerRef.current)
-        sectionTimerRef.current = null
-      }
-      setShowSectionSpinner(false)
+    if (!isPendingSection && sectionTimerRef.current) {
+      clearTimeout(sectionTimerRef.current)
+      sectionTimerRef.current = null
     }
   }, [isPendingSection])
 
@@ -226,7 +251,7 @@ export function SettingsMenu({
   // ============================================================================
   // INSTANT SUBVIEWS (0ms Transition, No Server Network Delay)
   // ============================================================================
-  if (showSectionSpinner) {
+  if (isPendingSection && showSectionSpinner) {
     return (
       <div
         role="status"

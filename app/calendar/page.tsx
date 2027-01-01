@@ -4,6 +4,8 @@ import { redirect } from "next/navigation"
 import { getCyclesForUser } from "@/app/actions/cycles"
 import { getSymptomsForUser } from "@/app/actions/symptoms"
 import { getDailyNotesForUser } from "@/app/actions/notes"
+import { getCalendarWindowRange } from "@/lib/calculations/calendar-calculations"
+import { getTodayDateString, parseDateString } from "@/lib/calculations/cycle-calculations"
 import { CalendarView } from "@/components/calendar/calendar-view"
 import { Badge } from "@/components/ui/badge"
 import { CalendarDays, HeartHandshake } from "lucide-react"
@@ -39,6 +41,9 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   if (profile && profile.onboarding_completed === false) {
     redirect("/onboarding")
   }
+
+  const anchorDate = parseDateString(initialDate || getTodayDateString())
+  const initialRange = getCalendarWindowRange(anchorDate.getFullYear(), anchorDate.getMonth(), 3)
 
   // ─── PARTNER CONTEXT ────────────────────────────────────────────────────────
   if (cycleContext.isPartnerContext) {
@@ -79,7 +84,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
 
     const [partnerCycles, partnerNotes] = await Promise.all([
       canViewCycles ? getCyclesForUser(cycleContext.activeUserId, supabase) : Promise.resolve([]),
-      canViewNotes ? getDailyNotesForUser(cycleContext.activeUserId, supabase) : Promise.resolve([]),
+      canViewNotes ? getDailyNotesForUser(cycleContext.activeUserId, supabase, initialRange) : Promise.resolve([]),
     ])
 
     return (
@@ -107,7 +112,10 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
         </div>
 
         {/* Main Calendar View configured for Partner Display */}
-        <CalendarView initialDate={initialDate}
+        <CalendarView
+          key={`partner-${cycleContext.activeUserId}`}
+          initialDate={initialDate}
+          initialRange={initialRange}
           cycles={partnerCycles}
           symptoms={[]}
           notes={partnerNotes}
@@ -121,8 +129,8 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   // ─── OWN CONTEXT ───────────────────────────────────────────────────────────
   const [cycles, symptoms, notes] = await Promise.all([
     getCyclesForUser(user.id, supabase),
-    getSymptomsForUser(user.id, supabase),
-    getDailyNotesForUser(user.id, supabase),
+    getSymptomsForUser(user.id, supabase, initialRange),
+    getDailyNotesForUser(user.id, supabase, initialRange),
   ])
 
   return (
@@ -147,7 +155,14 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
       </div>
 
       {/* Main Interactive Calendar View */}
-      <CalendarView initialDate={initialDate} cycles={cycles} symptoms={symptoms} notes={notes} />
+      <CalendarView
+        key={`own-${user.id}`}
+        initialDate={initialDate}
+        initialRange={initialRange}
+        cycles={cycles}
+        symptoms={symptoms}
+        notes={notes}
+      />
     </div>
   )
 }
