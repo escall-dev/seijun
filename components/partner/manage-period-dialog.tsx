@@ -13,7 +13,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { recordPartnerPeriodAction, updatePartnerPeriodAction } from "@/app/actions/partner-mutations"
 import { calculateInclusiveDays, calculatePeriodRecordStatus, getTodayDateString } from "@/lib/calculations/cycle-calculations"
-import { AlertCircle, Check, Loader2 } from "lucide-react"
+import { AlertCircle, Loader2 } from "lucide-react"
 
 export interface ManagePeriodDialogProps {
   open: boolean
@@ -55,22 +55,23 @@ function ManagePeriodForm({
   const [startDate, setStartDate] = React.useState(initialStartDate || todayStr)
   const [endDate, setEndDate] = React.useState(initialEndDate || "")
   const [submitting, setSubmitting] = React.useState(false)
+  const submittingRef = React.useRef(false)
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null)
-  const [success, setSuccess] = React.useState(false)
 
   const isInvalidRange = Boolean(startDate && endDate && endDate < startDate)
   const periodStatus = calculatePeriodRecordStatus(startDate, endDate || null)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (submittingRef.current) return
     if (isInvalidRange) {
       setErrorMsg("Period end date cannot be earlier than start date.")
       return
     }
 
+    submittingRef.current = true
     setSubmitting(true)
     setErrorMsg(null)
-    setSuccess(false)
 
     try {
       const res = cycleId
@@ -78,29 +79,17 @@ function ManagePeriodForm({
         : await recordPartnerPeriodAction({ startDate, endDate: endDate || null })
 
       if (res.ok) {
-        setSuccess(true)
-        setTimeout(() => {
-          onClose()
-          onSuccess?.()
-          setSuccess(false)
-        }, 800)
+        onClose()
+        onSuccess?.()
       } else {
         setErrorMsg(res.error || "Failed to log period.")
       }
     } catch {
       setErrorMsg("Network error saving period record.")
     } finally {
+      submittingRef.current = false
       setSubmitting(false)
     }
-  }
-
-  if (success) {
-    return (
-      <div className="flex items-center justify-center py-6 gap-2 text-emerald-600 dark:text-emerald-400 font-medium text-sm">
-        <Check className="size-4" />
-        <span>Period recorded successfully!</span>
-      </div>
-    )
   }
 
   return (

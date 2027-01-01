@@ -98,12 +98,24 @@ export async function syncUserReminders(
     }
 
     // 3. Cycle Recalculation:
-    // Query already-sent events to prevent generating a pending duplicate for an already-delivered reminder
-    const { data: sentEvents } = await supabase
-      .from("notification_events")
-      .select("type, scheduled_for, cycle_id")
-      .eq("user_id", userId)
-      .eq("status", "sent")
+    // Concurrently query already-sent events (deduplication) and cancel obsolete pending events
+    // (disjoint status predicates: status='sent' vs status='pending')
+    const [sentEventsRes, cancelledRes] = await Promise.all([
+      supabase
+        .from("notification_events")
+        .select("type, scheduled_for, cycle_id")
+        .eq("user_id", userId)
+        .eq("status", "sent"),
+      supabase
+        .from("notification_events")
+        .update({ status: "cancelled", updated_at: new Date().toISOString() })
+        .eq("user_id", userId)
+        .eq("status", "pending")
+        .select("id"),
+    ])
+
+    const sentEvents = sentEventsRes.data
+    const cancelledCount = cancelledRes.data?.length ?? 0
 
     const sentKeySet = new Set(
       (sentEvents || []).map(
@@ -116,16 +128,6 @@ export async function syncUserReminders(
       const key = `${candidate.type}:${candidate.scheduled_for}:${candidate.cycle_id ?? "none"}`
       return !sentKeySet.has(key)
     })
-
-    // Cancel obsolete pending events for this user (they will be replaced by the fresh calculation)
-    const { data: cancelledRows } = await supabase
-      .from("notification_events")
-      .update({ status: "cancelled", updated_at: new Date().toISOString() })
-      .eq("user_id", userId)
-      .eq("status", "pending")
-      .select("id")
-
-    const cancelledCount = cancelledRows?.length ?? 0
 
     if (pendingCandidates.length === 0) {
       return {

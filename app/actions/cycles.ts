@@ -4,8 +4,10 @@ import { cache } from "react"
 import { createClient, getAuthenticatedUser } from "@/lib/supabase/server"
 import { getServerUserProfile } from "@/lib/server/profile"
 import { calculateDaysBetween, calculateInclusiveDays, getRecordedCycleEnd, getTodayDateString, isValidDateString } from "@/lib/calculations/cycle-calculations"
+import { computeCycleLengthUpdates, runWithRetry } from "@/lib/cycles/mutation-helpers"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
+import { after } from "next/server"
 
 export type FlowLevel = "light" | "medium" | "heavy"
 
@@ -58,8 +60,27 @@ function generateDateRange(startStr: string, endStr: string): string[] {
 }
 
 /**
+ * Helper: Schedules deterministic, idempotent reminder synchronization in Next.js after()
+ * (Vercel waitUntil) with a bounded 1x retry on transient failure.
+ */
+function scheduleReminderSyncAfter(userId: string) {
+  after(async () => {
+    await runWithRetry(
+      async () => {
+        const { syncUserReminders } = await import("@/lib/reminders/sync")
+        const res = await syncUserReminders(userId)
+        return { ok: res.ok, value: res, error: res.error }
+      },
+      { maxAttempts: 2, label: "cycles:syncUserReminders" }
+    )
+  })
+}
+
+/**
  * Helper: Synchronize and persist cycle_length for all cycles of a user
  * based strictly on consecutive cycle start_date values.
+ * Only writes rows whose cycle_length changed, executing updates concurrently.
+ * Reminder recalculation is scheduled asynchronously by callers via Next.js after().
  */
 export async function syncCycleLengthsForUser(
   supabase: Awaited<ReturnType<typeof createClient>>,
@@ -74,33 +95,20 @@ export async function syncCycleLengthsForUser(
 
     if (!cycles || cycles.length === 0) return
 
-    for (let i = 0; i < cycles.length; i++) {
-      let expectedLength: number | null = null
-      if (i < cycles.length - 1) {
-        const days = calculateDaysBetween(cycles[i].start_date, cycles[i + 1].start_date)
-        if (days > 0) {
-          expectedLength = days
-        }
-      }
-
-      if (cycles[i].cycle_length !== expectedLength) {
-        await supabase
-          .from("cycles")
-          .update({ cycle_length: expectedLength })
-          .eq("id", cycles[i].id)
-          .eq("user_id", userId)
-      }
+    const updates = computeCycleLengthUpdates(cycles)
+    if (updates.length > 0) {
+      await Promise.all(
+        updates.map((u) =>
+          supabase
+            .from("cycles")
+            .update({ cycle_length: u.cycle_length })
+            .eq("id", u.id)
+            .eq("user_id", userId)
+        )
+      )
     }
   } catch (err) {
     console.error("Error syncing cycle lengths:", err)
-  }
-
-  // Recalculate smart cycle reminders (Phase 18)
-  try {
-    const { syncUserReminders } = await import("@/lib/reminders/sync")
-    await syncUserReminders(userId, supabase)
-  } catch (remErr) {
-    console.error("Error syncing cycle reminders:", remErr)
   }
 }
 
@@ -385,15 +393,13 @@ export async function createCycleAction(
   }
 
   try {
-    const supabase = await createClient()
-    const {
-      data: { user },
-      error: userErr,
-    } = await supabase.auth.getUser()
+    const user = await getAuthenticatedUser()
 
-    if (userErr || !user) {
+    if (!user) {
       return { success: false, error: "You must be signed in to log a period." }
     }
+
+    const supabase = await createClient()
 
     // Check for exact duplicate start date
     const { data: existingCycle } = await supabase
@@ -410,7 +416,7 @@ export async function createCycleAction(
       }
     }
 
-    // Insert cycle
+    // Insert cycle (explicit minimal projection)
     const { data: newCycle, error: insertError } = await supabase
       .from("cycles")
       .insert({
@@ -420,7 +426,7 @@ export async function createCycleAction(
         period_duration: periodDuration,
         notes: notes,
       })
-      .select()
+      .select("id")
       .single()
 
     if (insertError || !newCycle) {
@@ -451,11 +457,13 @@ export async function createCycleAction(
       console.error("Error creating period days:", daysError.message)
     }
 
-    // Persist calculated cycle lengths for all consecutive cycles
+    // Persist calculated cycle lengths synchronously; schedule idempotent reminder sync via after()
     await syncCycleLengthsForUser(supabase, user.id)
+    scheduleReminderSyncAfter(user.id)
 
     revalidatePath("/cycles")
     revalidatePath("/dashboard")
+    revalidatePath("/calendar")
     return { success: true, cycleId: newCycle.id }
   } catch (err: unknown) {
     return {
@@ -501,14 +509,13 @@ export async function updateCycleAction(
   }
 
   try {
-    const supabase = await createClient()
-    const {
-      data: { user },
-    } = await supabase.auth.getUser()
+    const user = await getAuthenticatedUser()
 
     if (!user) {
       return { success: false, error: "You must be signed in to edit a cycle." }
     }
+
+    const supabase = await createClient()
 
     // Verify ownership
     const { data: existingCycle } = await supabase
@@ -540,36 +547,34 @@ export async function updateCycleAction(
       }
     }
 
-    // Update cycle record
-    const { error: updateErr } = await supabase
-      .from("cycles")
-      .update({
-        start_date: startDate,
-        end_date: endDate,
-        period_duration: periodDuration,
-        notes: notes,
-      })
-      .eq("id", cycleId)
-      .eq("user_id", user.id)
+    // Concurrently update cycle record and fetch existing period days for reconciliation
+    const [updateRes, existingDaysRes] = await Promise.all([
+      supabase
+        .from("cycles")
+        .update({
+          start_date: startDate,
+          end_date: endDate,
+          period_duration: periodDuration,
+          notes: notes,
+        })
+        .eq("id", cycleId)
+        .eq("user_id", user.id),
+      supabase
+        .from("period_days")
+        .select("id, date, flow")
+        .eq("cycle_id", cycleId)
+        .eq("user_id", user.id),
+    ])
 
-    if (updateErr) {
-      return { success: false, error: updateErr.message }
+    if (updateRes.error) {
+      return { success: false, error: updateRes.error.message }
     }
 
-    // Reconcile period days
-    // 1. Fetch existing period days
-    const { data: existingDays } = await supabase
-      .from("period_days")
-      .select("id, date, flow")
-      .eq("cycle_id", cycleId)
-      .eq("user_id", user.id)
-
+    const existingDays = existingDaysRes.data
     const existingDaysMap = new Map<string, FlowLevel>()
-    const existingDaysIdsByDate = new Map<string, string>()
     if (existingDays) {
       for (const d of existingDays) {
         existingDaysMap.set(d.date, d.flow as FlowLevel)
-        existingDaysIdsByDate.set(d.date, d.id)
       }
     }
 
@@ -604,8 +609,9 @@ export async function updateCycleAction(
       .from("period_days")
       .upsert(rowsToUpsert, { onConflict: "user_id,date" })
 
-    // Persist calculated cycle lengths for all consecutive cycles
+    // Persist calculated cycle lengths synchronously; schedule idempotent reminder sync via after()
     await syncCycleLengthsForUser(supabase, user.id)
+    scheduleReminderSyncAfter(user.id)
 
     revalidatePath("/cycles")
     revalidatePath(`/cycles/${cycleId}`)
@@ -626,14 +632,13 @@ export async function updateCycleAction(
 export async function deleteCycleAction(cycleId: string): Promise<CycleActionResult> {
   let shouldRedirect = false
   try {
-    const supabase = await createClient()
-    const {
-      data: { user },
-    } = await supabase.auth.getUser()
+    const user = await getAuthenticatedUser()
 
     if (!user) {
       return { success: false, error: "You must be signed in to delete a cycle." }
     }
+
+    const supabase = await createClient()
 
     const { error } = await supabase
       .from("cycles")
@@ -645,11 +650,13 @@ export async function deleteCycleAction(cycleId: string): Promise<CycleActionRes
       return { success: false, error: error.message }
     }
 
-    // Persist calculated cycle lengths for remaining cycles
+    // Persist calculated cycle lengths synchronously; schedule idempotent reminder sync via after()
     await syncCycleLengthsForUser(supabase, user.id)
+    scheduleReminderSyncAfter(user.id)
 
     revalidatePath("/cycles")
     revalidatePath("/dashboard")
+    revalidatePath("/calendar")
     shouldRedirect = true
   } catch (err: unknown) {
     if (err instanceof Error && err.message.includes("NEXT_REDIRECT")) {
@@ -681,14 +688,13 @@ export async function updatePeriodDayFlowAction(
   }
 
   try {
-    const supabase = await createClient()
-    const {
-      data: { user },
-    } = await supabase.auth.getUser()
+    const user = await getAuthenticatedUser()
 
     if (!user) {
       return { success: false, error: "Unauthorized." }
     }
+
+    const supabase = await createClient()
 
     const { error } = await supabase
       .from("period_days")
@@ -701,6 +707,8 @@ export async function updatePeriodDayFlowAction(
     }
 
     revalidatePath(`/cycles/${cycleId}`)
+    revalidatePath("/calendar")
+    revalidatePath("/dashboard")
     return { success: true }
   } catch (err: unknown) {
     return {

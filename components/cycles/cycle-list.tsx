@@ -26,9 +26,10 @@ export function CycleList({ cycles }: CycleListProps) {
   if (logOpen && !logMounted) setLogMounted(true)
 
   const handleSuccess = (cycleId?: string) => {
-    router.refresh()
     if (cycleId) {
       router.push(`/cycles/${cycleId}`)
+    } else {
+      router.refresh()
     }
   }
 

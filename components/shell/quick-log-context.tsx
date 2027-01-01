@@ -43,9 +43,10 @@ export function QuickLogProvider({ children }: { children: React.ReactNode }) {
 
   const handlePersonalSuccess = React.useCallback(
     (cycleId?: string) => {
-      router.refresh()
       if (cycleId) {
         router.push(`/cycles/${cycleId}`)
+      } else {
+        router.refresh()
       }
     },
     [router]

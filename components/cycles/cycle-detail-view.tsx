@@ -25,13 +25,13 @@ const DeleteCycleDialog = dynamic(
 )
 import {
   ArrowLeft,
+  AlertCircle,
   Calendar,
   Clock,
   Droplet,
   Edit2,
   Trash2,
   FileText,
-  Loader2,
   Sparkles,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -71,26 +71,55 @@ export function CycleDetailView({ cycle }: CycleDetailViewProps) {
   const [deleteMounted, setDeleteMounted] = React.useState(false)
   if (editOpen && !editMounted) setEditMounted(true)
   if (deleteOpen && !deleteMounted) setDeleteMounted(true)
-  const [updatingDayId, setUpdatingDayId] = React.useState<string | null>(null)
+
+  // Optimistic per-day flow state with automatic rollback on server failure
+  const [flowOverrides, setFlowOverrides] = React.useState<Record<string, FlowLevel>>({})
+  const [flowError, setFlowError] = React.useState<string | null>(null)
+  const [prevCycle, setPrevCycle] = React.useState(cycle)
+  const pendingDayIdsRef = React.useRef<Set<string>>(new Set())
+
+  if (cycle !== prevCycle) {
+    setPrevCycle(cycle)
+    setFlowOverrides({})
+  }
 
   const isOngoing = !cycle.cycle_end_date
   const periodDays = cycle.period_days || []
 
-  const handleFlowChange = async (dayId: string, newFlow: FlowLevel) => {
-    setUpdatingDayId(dayId)
+  const handleFlowChange = async (dayId: string, currentFlow: FlowLevel, newFlow: FlowLevel) => {
+    if (newFlow === currentFlow || pendingDayIdsRef.current.has(dayId)) return
+
+    const previousOverride = flowOverrides[dayId]
+    pendingDayIdsRef.current.add(dayId)
+    setFlowError(null)
+    setFlowOverrides((prev) => ({ ...prev, [dayId]: newFlow }))
+
     try {
-      await updatePeriodDayFlowAction(dayId, cycle.id, newFlow)
-      router.refresh()
+      const res = await updatePeriodDayFlowAction(dayId, cycle.id, newFlow)
+      if (!res.success) {
+        setFlowOverrides((prev) => {
+          const next = { ...prev }
+          if (previousOverride !== undefined) next[dayId] = previousOverride
+          else delete next[dayId]
+          return next
+        })
+        setFlowError(res.error || "Could not update flow level. Please try again.")
+      }
     } catch (err) {
-      console.error("Failed to update flow:", err)
+      setFlowOverrides((prev) => {
+        const next = { ...prev }
+        if (previousOverride !== undefined) next[dayId] = previousOverride
+        else delete next[dayId]
+        return next
+      })
+      setFlowError(err instanceof Error ? err.message : "Network error updating flow level.")
     } finally {
-      setUpdatingDayId(null)
+      pendingDayIdsRef.current.delete(dayId)
     }
   }
 
   const handleDeleted = () => {
     router.push("/cycles")
-    router.refresh()
   }
 
   return (
@@ -207,6 +236,15 @@ export function CycleDetailView({ cycle }: CycleDetailViewProps) {
           </div>
         </CardHeader>
         <CardContent className="space-y-3">
+          {flowError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-xl border border-destructive/20 bg-destructive/10 p-2.5 text-xs text-destructive"
+            >
+              <AlertCircle className="size-4 shrink-0 mt-0.5" />
+              <span>{flowError}</span>
+            </div>
+          )}
           {periodDays.length === 0 ? (
             <div className="text-center py-6 text-sm text-muted-foreground space-y-3">
               <p>No period days recorded for this cycle yet.</p>
@@ -223,7 +261,7 @@ export function CycleDetailView({ cycle }: CycleDetailViewProps) {
           ) : (
             <div className="divide-y divide-border/60">
               {periodDays.map((day, index) => {
-                const isUpdating = updatingDayId === day.id
+                const effectiveFlow = flowOverrides[day.id] ?? day.flow
 
                 return (
                   <div
@@ -239,7 +277,7 @@ export function CycleDetailView({ cycle }: CycleDetailViewProps) {
                           {formatDateDisplay(day.date)}
                         </p>
                         <p className="text-xs text-muted-foreground capitalize">
-                          Flow: {day.flow}
+                          Flow: {effectiveFlow}
                         </p>
                       </div>
                     </div>
@@ -247,14 +285,13 @@ export function CycleDetailView({ cycle }: CycleDetailViewProps) {
                     {/* Flow Selection Pills */}
                     <div className="flex items-center gap-1.5 self-end sm:self-auto">
                       {(["light", "medium", "heavy"] as FlowLevel[]).map((flowOption) => {
-                        const isSelected = day.flow === flowOption
+                        const isSelected = effectiveFlow === flowOption
 
                         return (
                           <button
                             key={flowOption}
                             type="button"
-                            disabled={isUpdating}
-                            onClick={() => handleFlowChange(day.id, flowOption)}
+                            onClick={() => handleFlowChange(day.id, effectiveFlow, flowOption)}
                             className={cn(
                               "px-3 py-1 rounded-lg text-xs font-medium capitalize transition-all select-none cursor-pointer",
                               isSelected
@@ -263,13 +300,9 @@ export function CycleDetailView({ cycle }: CycleDetailViewProps) {
                                   : flowOption === "medium"
                                   ? "bg-lavender text-primary border border-lavender-border font-semibold shadow-xs"
                                   : "bg-pink-accent text-pink-accent-foreground border border-pink-accent-border font-semibold shadow-xs"
-                                : "bg-secondary/70 text-muted-foreground hover:bg-secondary hover:text-foreground border border-transparent",
-                              isUpdating && "opacity-50 pointer-events-none"
+                                : "bg-secondary/70 text-muted-foreground hover:bg-secondary hover:text-foreground border border-transparent"
                             )}
                           >
-                            {isUpdating && isSelected ? (
-                              <Loader2 className="size-3 animate-spin inline mr-1" />
-                            ) : null}
                             {flowOption}
                           </button>
                         )

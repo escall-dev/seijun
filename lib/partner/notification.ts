@@ -199,31 +199,33 @@ export async function sendPartnerCoManagementNotification({
       }
     }
 
-    // 2. Deliver in-app notification event
-    const { error: insertErr } = await supabase.from("notification_events").insert({
-      user_id: recipientUserId,
-      type: category as CycleReminderType,
-      title,
-      body,
-      url,
-      status: "sent",
-      scheduled_for: new Date().toISOString(),
-      metadata: {
-        partnerUsername: actorUsername,
-      },
-    })
+    // 2 & 3. Concurrently deliver in-app notification event and query recipient push subscriptions
+    const [insertRes, subsRes] = await Promise.all([
+      supabase.from("notification_events").insert({
+        user_id: recipientUserId,
+        type: category as CycleReminderType,
+        title,
+        body,
+        url,
+        status: "sent",
+        scheduled_for: new Date().toISOString(),
+        metadata: {
+          partnerUsername: actorUsername,
+        },
+      }),
+      supabase
+        .from("push_subscriptions")
+        .select("id, endpoint, p256dh, auth")
+        .eq("user_id", recipientUserId),
+    ])
 
-    if (!insertErr) {
+    if (!insertRes.error) {
       inAppDelivered = true
     }
 
-    // 3. Query push subscriptions for recipient
-    const { data: subscriptions } = await supabase
-      .from("push_subscriptions")
-      .select("id, endpoint, p256dh, auth")
-      .eq("user_id", recipientUserId)
+    const subscriptions = subsRes.data
 
-    // 4. Send Web Push to all active devices
+    // 4. Send Web Push concurrently to all active devices
     if (subscriptions && subscriptions.length > 0) {
       const payload = {
         title,
@@ -240,9 +242,9 @@ export async function sendPartnerCoManagementNotification({
         },
       }
 
-      for (const sub of subscriptions) {
-        try {
-          const res = await sendWebPushNotification(
+      const results = await Promise.allSettled(
+        subscriptions.map((sub) =>
+          sendWebPushNotification(
             {
               endpoint: sub.endpoint,
               p256dh: sub.p256dh,
@@ -250,11 +252,13 @@ export async function sendPartnerCoManagementNotification({
             },
             payload
           )
-          if (res.ok) {
-            pushDelivered = true
-          }
-        } catch {
-          // Ignore individual subscription errors
+        )
+      )
+
+      for (const result of results) {
+        if (result.status === "fulfilled" && result.value.ok) {
+          pushDelivered = true
+          break
         }
       }
     }

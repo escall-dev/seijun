@@ -44,6 +44,7 @@ function PeriodLogForm({ cycleToEdit, onClose, onSuccess }: PeriodLogFormProps) 
   const [notes, setNotes] = React.useState(cycleToEdit?.notes || "")
   const [error, setError] = React.useState<string | null>(null)
   const [isPending, setIsPending] = React.useState(false)
+  const submittingRef = React.useRef(false)
 
   // Real-time period duration calculation (only when end is filled)
   let calculatedDuration: number | null = null
@@ -53,6 +54,7 @@ function PeriodLogForm({ cycleToEdit, onClose, onSuccess }: PeriodLogFormProps) 
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
+    if (submittingRef.current) return
     setError(null)
 
     if (!startDate) {
@@ -85,6 +87,7 @@ function PeriodLogForm({ cycleToEdit, onClose, onSuccess }: PeriodLogFormProps) 
       formData.append("notes", notes.trim())
     }
 
+    submittingRef.current = true
     setIsPending(true)
     try {
       let result
@@ -103,6 +106,7 @@ function PeriodLogForm({ cycleToEdit, onClose, onSuccess }: PeriodLogFormProps) 
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "An unexpected error occurred.")
     } finally {
+      submittingRef.current = false
       setIsPending(false)
     }
   }

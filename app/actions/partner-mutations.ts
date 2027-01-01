@@ -9,6 +9,7 @@ import {
   type AuthorizationDenialReason,
 } from "@/lib/partner/authorization"
 import { syncCycleLengthsForUser } from "@/app/actions/cycles"
+import { runWithRetry } from "@/lib/cycles/mutation-helpers"
 import { sendPartnerCoManagementNotification } from "@/lib/partner/notification"
 import { deliverNoteNotifications } from "@/lib/server/note-notifications"
 import { calculateInclusiveDays, getTodayDateString, isValidDateString } from "@/lib/calculations/cycle-calculations"
@@ -71,6 +72,51 @@ async function getSupporterIdentity(
   } catch {
     return { username: "partner", displayName: "Partner" }
   }
+}
+
+/**
+ * Schedules idempotent owner reminder sync (with 1x transient retry) and partner
+ * co-management notification dispatch inside Next.js after() (Vercel waitUntil)
+ * after core period writes and cycle lengths have already been persisted.
+ */
+function schedulePartnerPeriodPostSync(params: {
+  ownerUserId: string
+  supporterUserId: string
+  verb: "recorded" | "updated"
+}) {
+  const { ownerUserId, supporterUserId, verb } = params
+  after(async () => {
+    const supabase = await createClient()
+    await Promise.allSettled([
+      runWithRetry(
+        async () => {
+          const { syncUserReminders } = await import("@/lib/reminders/sync")
+          const res = await syncUserReminders(ownerUserId, supabase)
+          return { ok: res.ok, value: res, error: res.error }
+        },
+        { maxAttempts: 2, label: `partner-mutations:syncUserReminders:${verb}` }
+      ),
+      (async () => {
+        try {
+          const supporter = await getSupporterIdentity(supabase, supporterUserId)
+          await sendPartnerCoManagementNotification({
+            supabase,
+            recipientUserId: ownerUserId,
+            actorUsername: supporter.username,
+            category: "partner_cycle_updates",
+            title: "Partner Cycle Update",
+            body: `@${supporter.username} ${verb} a period entry.`,
+            url: "/dashboard",
+          })
+        } catch (err) {
+          console.error(
+            `[partner-mutations:notification:${verb}] Delivery failed; period remains saved:`,
+            err instanceof Error ? err.message : err
+          )
+        }
+      })(),
+    ])
+  })
 }
 
 // ─── 1. Period Status Co-Management ──────────────────────────────────────────
@@ -177,19 +223,12 @@ export async function recordPartnerPeriodAction(
       console.error("[recordPartnerPeriodAction] period_days error:", daysError.message)
     }
 
-    // Sync consecutive cycle lengths and smart reminders for owner
+    // Sync consecutive cycle lengths synchronously; schedule owner reminder sync & notification via after()
     await syncCycleLengthsForUser(supabase, ownerUserId)
-
-    // Notify cycle owner respecting notification preferences
-    const supporter = await getSupporterIdentity(supabase, supporterUserId)
-    await sendPartnerCoManagementNotification({
-      supabase,
-      recipientUserId: ownerUserId,
-      actorUsername: supporter.username,
-      category: "partner_cycle_updates",
-      title: "Partner Cycle Update",
-      body: `@${supporter.username} recorded a period entry.`,
-      url: "/dashboard",
+    schedulePartnerPeriodPostSync({
+      ownerUserId,
+      supporterUserId,
+      verb: "recorded",
     })
 
     revalidatePath("/partner")
@@ -288,28 +327,29 @@ export async function updatePartnerPeriodAction(
       }
     }
 
-    // Update cycle record for owner
-    const { error: updateErr } = await supabase
-      .from("cycles")
-      .update({
-        start_date: startDate,
-        end_date: endDate,
-        period_duration: periodDuration,
-      })
-      .eq("id", cycleId)
-      .eq("user_id", ownerUserId)
+    // Concurrently update cycle record and fetch existing period days for reconciliation
+    const [updateRes, existingDaysRes] = await Promise.all([
+      supabase
+        .from("cycles")
+        .update({
+          start_date: startDate,
+          end_date: endDate,
+          period_duration: periodDuration,
+        })
+        .eq("id", cycleId)
+        .eq("user_id", ownerUserId),
+      supabase
+        .from("period_days")
+        .select("id, date, flow")
+        .eq("cycle_id", cycleId)
+        .eq("user_id", ownerUserId),
+    ])
 
-    if (updateErr) {
-      return { ok: false, error: updateErr.message }
+    if (updateRes.error) {
+      return { ok: false, error: updateRes.error.message }
     }
 
-    // Reconcile period days for owner
-    const { data: existingDays } = await supabase
-      .from("period_days")
-      .select("id, date, flow")
-      .eq("cycle_id", cycleId)
-      .eq("user_id", ownerUserId)
-
+    const existingDays = existingDaysRes.data
     const existingDaysMap = new Map<string, string>()
     if (existingDays) {
       for (const d of existingDays) {
@@ -344,19 +384,12 @@ export async function updatePartnerPeriodAction(
 
     await supabase.from("period_days").upsert(rowsToUpsert, { onConflict: "user_id,date" })
 
-    // Sync cycle lengths and reminders
+    // Sync cycle lengths synchronously; schedule owner reminder sync & notification via after()
     await syncCycleLengthsForUser(supabase, ownerUserId)
-
-    // Notify owner
-    const supporter = await getSupporterIdentity(supabase, supporterUserId)
-    await sendPartnerCoManagementNotification({
-      supabase,
-      recipientUserId: ownerUserId,
-      actorUsername: supporter.username,
-      category: "partner_cycle_updates",
-      title: "Partner Cycle Update",
-      body: `@${supporter.username} updated a period entry.`,
-      url: "/dashboard",
+    schedulePartnerPeriodPostSync({
+      ownerUserId,
+      supporterUserId,
+      verb: "updated",
     })
 
     revalidatePath("/partner")
