@@ -24,21 +24,23 @@ interface PeriodLogDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   cycleToEdit?: CycleRecord | null
+  defaultStartDate?: string
   onSuccess?: (cycleId?: string) => void
 }
 
 interface PeriodLogFormProps {
   cycleToEdit?: CycleRecord | null
+  defaultStartDate?: string
   onClose: () => void
   onSuccess?: (cycleId?: string) => void
 }
 
-function PeriodLogForm({ cycleToEdit, onClose, onSuccess }: PeriodLogFormProps) {
+function PeriodLogForm({ cycleToEdit, defaultStartDate, onClose, onSuccess }: PeriodLogFormProps) {
   const isEditing = Boolean(cycleToEdit)
   const todayStr = getTodayDateString()
 
   const [startDate, setStartDate] = React.useState(
-    cycleToEdit?.start_date || todayStr
+    cycleToEdit?.start_date || defaultStartDate || todayStr
   )
   const [endDate, setEndDate] = React.useState(cycleToEdit?.end_date || "")
   const [notes, setNotes] = React.useState(cycleToEdit?.notes || "")
@@ -216,6 +218,7 @@ export function PeriodLogDialog({
   open,
   onOpenChange,
   cycleToEdit,
+  defaultStartDate,
   onSuccess,
 }: PeriodLogDialogProps) {
   const isEditing = Boolean(cycleToEdit)
@@ -237,8 +240,9 @@ export function PeriodLogDialog({
 
         {open && (
           <PeriodLogForm
-            key={cycleToEdit?.id || "new-log"}
+            key={cycleToEdit?.id || `new-log-${defaultStartDate || "today"}`}
             cycleToEdit={cycleToEdit}
+            defaultStartDate={defaultStartDate}
             onClose={() => onOpenChange(false)}
             onSuccess={onSuccess}
           />

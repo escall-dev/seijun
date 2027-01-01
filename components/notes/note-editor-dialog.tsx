@@ -64,12 +64,14 @@ function NoteEditorForm({
   const [content, setContent] = React.useState(noteToEdit?.content || "")
   const [error, setError] = React.useState<string | null>(null)
   const [isPending, setIsPending] = React.useState(false)
+  const submittingRef = React.useRef(false)
 
   const charCount = content.length
   const isOverLimit = charCount > NOTE_MAX_LENGTH
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
+    if (submittingRef.current) return
     setError(null)
 
     if (!date) {
@@ -93,6 +95,7 @@ function NoteEditorForm({
       return
     }
 
+    submittingRef.current = true
     setIsPending(true)
     try {
       if (isPartnerContext) {
@@ -143,6 +146,7 @@ function NoteEditorForm({
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "An unexpected error occurred.")
     } finally {
+      submittingRef.current = false
       setIsPending(false)
     }
   }

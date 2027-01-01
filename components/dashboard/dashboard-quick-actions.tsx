@@ -15,9 +15,9 @@ import {
 } from "lucide-react"
 
 export function DashboardQuickActions() {
-  const { openQuickLog, canQuickLog } = useQuickLog()
+  const { openQuickLog } = useQuickLog()
   const { context } = useCycleContext()
-  const { isPartnerContext, partnerInfo } = context
+  const { isPartnerContext, partnerInfo, permissions } = context
   const partnerName = partnerInfo.displayName || "Partner"
 
   return (
@@ -29,10 +29,10 @@ export function DashboardQuickActions() {
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         {/* 1. Primary Action: Log Period / Manage Period / Partner Settings */}
         {isPartnerContext ? (
-          canQuickLog ? (
+          permissions.canManagePeriod ? (
             <button
               type="button"
-              onClick={openQuickLog}
+              onClick={() => openQuickLog("period")}
               className="group flex items-center justify-between p-4 rounded-2xl border border-rose-500/30 bg-rose-500/5 hover:bg-rose-500/10 hover:border-rose-500/50 transition-all text-left shadow-redi-card hover:shadow-redi-card-hover active:scale-[0.99] cursor-pointer"
             >
               <div className="flex items-center gap-3">
@@ -74,7 +74,7 @@ export function DashboardQuickActions() {
         ) : (
           <button
             type="button"
-            onClick={openQuickLog}
+            onClick={() => openQuickLog("period")}
             className="group flex items-center justify-between p-4 rounded-2xl border border-primary/25 bg-primary/5 hover:bg-primary/10 hover:border-primary/45 transition-all text-left shadow-redi-card hover:shadow-redi-card-hover active:scale-[0.99] cursor-pointer"
           >
             <div className="flex items-center gap-3">

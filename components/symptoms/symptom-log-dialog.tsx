@@ -1,4 +1,4 @@
-﻿"use client"
+"use client"
 
 import * as React from "react"
 import {
@@ -32,13 +32,17 @@ interface SymptomLogDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   symptomToEdit?: SymptomRecord | null
-  defaultDate?: string // YYYY-MM-DD, e.g. from calendar selection
+  defaultDate?: string // YYYY-MM-DD, e.g. from calendar or Quick Log selection
+  defaultSymptoms?: string[]
+  dialogTitle?: string
+  dialogDescription?: string
   onSuccess?: () => void
 }
 
 interface SymptomLogFormProps {
   symptomToEdit?: SymptomRecord | null
   defaultDate?: string
+  defaultSymptoms?: string[]
   onClose: () => void
   onSuccess?: () => void
 }
@@ -58,19 +62,29 @@ const severityStyles: Record<string, { active: string; ring: string }> = {
   },
 }
 
-function SymptomLogForm({ symptomToEdit, defaultDate, onClose, onSuccess }: SymptomLogFormProps) {
+function SymptomLogForm({
+  symptomToEdit,
+  defaultDate,
+  defaultSymptoms,
+  onClose,
+  onSuccess,
+}: SymptomLogFormProps) {
   const isEditing = Boolean(symptomToEdit)
   const todayStr = getTodayDateString()
 
   const [date, setDate] = React.useState(symptomToEdit?.date ?? defaultDate ?? todayStr)
-  const [symptoms, setSymptoms] = React.useState<string[]>(symptomToEdit ? getSymptomValues(symptomToEdit) : [])
+  const [symptoms, setSymptoms] = React.useState<string[]>(
+    symptomToEdit ? getSymptomValues(symptomToEdit) : (defaultSymptoms ?? [])
+  )
   const [severity, setSeverity] = React.useState(symptomToEdit?.severity ?? "")
   const [notes, setNotes] = React.useState(symptomToEdit?.notes ?? "")
   const [error, setError] = React.useState<string | null>(null)
   const [isPending, setIsPending] = React.useState(false)
+  const submittingRef = React.useRef(false)
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
+    if (submittingRef.current) return
     setError(null)
 
     if (!date) { setError("Please select a date."); return }
@@ -85,6 +99,7 @@ function SymptomLogForm({ symptomToEdit, defaultDate, onClose, onSuccess }: Symp
     formData.append("severity", severity)
     if (notes.trim()) formData.append("notes", notes.trim())
 
+    submittingRef.current = true
     setIsPending(true)
     try {
       let result: SymptomActionResult
@@ -103,6 +118,7 @@ function SymptomLogForm({ symptomToEdit, defaultDate, onClose, onSuccess }: Symp
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "An unexpected error occurred.")
     } finally {
+      submittingRef.current = false
       setIsPending(false)
     }
   }
@@ -247,9 +263,13 @@ export function SymptomLogDialog({
   onOpenChange,
   symptomToEdit,
   defaultDate,
+  defaultSymptoms,
+  dialogTitle,
+  dialogDescription,
   onSuccess,
 }: SymptomLogDialogProps) {
   const isEditing = Boolean(symptomToEdit)
+  const presetKey = defaultSymptoms?.join(",") ?? ""
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -257,20 +277,22 @@ export function SymptomLogDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Activity className="size-5 text-primary" />
-            <span>{isEditing ? "Edit Symptom" : "Log Symptom"}</span>
+            <span>{dialogTitle ?? (isEditing ? "Edit Symptom" : "Log Symptom")}</span>
           </DialogTitle>
           <DialogDescription>
-            {isEditing
-              ? "Update how you recorded this symptom."
-              : "Record how you are feeling. This is personal to you only."}
+            {dialogDescription ??
+              (isEditing
+                ? "Update how you recorded this symptom."
+                : "Record how you are feeling. This is personal to you only.")}
           </DialogDescription>
         </DialogHeader>
 
         {open && (
           <SymptomLogForm
-            key={symptomToEdit?.id ?? `new-${defaultDate ?? "today"}`}
+            key={symptomToEdit?.id ?? `new-${defaultDate ?? "today"}-${presetKey}`}
             symptomToEdit={symptomToEdit}
             defaultDate={defaultDate}
+            defaultSymptoms={defaultSymptoms}
             onClose={() => onOpenChange(false)}
             onSuccess={onSuccess}
           />

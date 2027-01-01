@@ -1,14 +1,40 @@
 "use client"
 
 import * as React from "react"
+import dynamic from "next/dynamic"
 import { useAppRouter } from "@/components/navigation/use-app-router"
-import { PeriodLogDialog } from "@/components/cycles/period-log-dialog"
-import { ManagePeriodDialog } from "@/components/partner/manage-period-dialog"
 import { useCycleContext } from "@/lib/cycle-context/cycle-context"
+import { getTodayDateString } from "@/lib/calculations/cycle-calculations"
+import {
+  getAvailableQuickLogCategories,
+  MOOD_SYMPTOM_PRESET,
+  type QuickLogCategoryConfig,
+  type QuickLogCategoryId,
+} from "@/lib/quick-log/categories"
+import { QuickLogSheet } from "@/components/shell/quick-log-sheet"
+import { DialogLoadingFallback } from "@/components/ui/dialog-loading-fallback"
+
+const PeriodLogDialog = dynamic(
+  () => import("@/components/cycles/period-log-dialog").then((m) => m.PeriodLogDialog),
+  { ssr: false, loading: () => <DialogLoadingFallback /> }
+)
+const ManagePeriodDialog = dynamic(
+  () => import("@/components/partner/manage-period-dialog").then((m) => m.ManagePeriodDialog),
+  { ssr: false, loading: () => <DialogLoadingFallback /> }
+)
+const SymptomLogDialog = dynamic(
+  () => import("@/components/symptoms/symptom-log-dialog").then((m) => m.SymptomLogDialog),
+  { ssr: false, loading: () => <DialogLoadingFallback /> }
+)
+const NoteEditorDialog = dynamic(
+  () => import("@/components/notes/note-editor-dialog").then((m) => m.NoteEditorDialog),
+  { ssr: false, loading: () => <DialogLoadingFallback /> }
+)
 
 interface QuickLogContextValue {
-  openQuickLog: () => void
+  openQuickLog: (category?: QuickLogCategoryId) => void
   canQuickLog: boolean
+  availableCategories: QuickLogCategoryConfig[]
   isPartnerMode: boolean
   partnerDisplayName?: string
 }
@@ -16,32 +42,87 @@ interface QuickLogContextValue {
 const QuickLogContext = React.createContext<QuickLogContextValue | null>(null)
 
 export function QuickLogProvider({ children }: { children: React.ReactNode }) {
-  const [personalOpen, setPersonalOpen] = React.useState(false)
-  const [partnerOpen, setPartnerOpen] = React.useState(false)
   const router = useAppRouter()
-
   const { context } = useCycleContext()
   const { isPartnerContext, permissions, partnerInfo, usageRole } = context
 
-  // Supporter can only log period if manage_period_status is granted
-  // Cycle tracker can always log their own period
-  const canQuickLog = isPartnerContext
-    ? permissions.canManagePeriod
-    : usageRole !== "supporter"
+  const [sheetOpen, setSheetOpen] = React.useState(false)
+  const [selectedDate, setSelectedDate] = React.useState<string>(() => getTodayDateString())
 
-  const openQuickLog = React.useCallback(() => {
-    if (isPartnerContext) {
-      if (permissions.canManagePeriod) {
-        setPartnerOpen(true)
-      }
-    } else {
-      if (usageRole !== "supporter") {
-        setPersonalOpen(true)
-      }
-    }
-  }, [isPartnerContext, permissions.canManagePeriod, usageRole])
+  // Active category dialog states + sticky mount flags (keep close animations smooth, avoid initial bundle bloat)
+  const [personalPeriodOpen, setPersonalPeriodOpen] = React.useState(false)
+  const [personalPeriodMounted, setPersonalPeriodMounted] = React.useState(false)
 
-  const handlePersonalSuccess = React.useCallback(
+  const [partnerPeriodOpen, setPartnerPeriodOpen] = React.useState(false)
+  const [partnerPeriodMounted, setPartnerPeriodMounted] = React.useState(false)
+
+  const [symptomMode, setSymptomMode] = React.useState<"symptoms" | "mood">("symptoms")
+  const [symptomOpen, setSymptomOpen] = React.useState(false)
+  const [symptomMounted, setSymptomMounted] = React.useState(false)
+
+  const [noteOpen, setNoteOpen] = React.useState(false)
+  const [noteMounted, setNoteMounted] = React.useState(false)
+
+  if (personalPeriodOpen && !personalPeriodMounted) setPersonalPeriodMounted(true)
+  if (partnerPeriodOpen && !partnerPeriodMounted) setPartnerPeriodMounted(true)
+  if (symptomOpen && !symptomMounted) setSymptomMounted(true)
+  if (noteOpen && !noteMounted) setNoteMounted(true)
+
+  const availableCategories = React.useMemo(
+    () =>
+      getAvailableQuickLogCategories({
+        isPartnerContext,
+        usageRole,
+        permissions: {
+          canManagePeriod: permissions.canManagePeriod,
+          canManageDailyNotes: permissions.canManageDailyNotes,
+        },
+      }),
+    [isPartnerContext, usageRole, permissions.canManagePeriod, permissions.canManageDailyNotes]
+  )
+
+  const canQuickLog = availableCategories.length > 0
+
+  const launchCategoryDialog = React.useCallback(
+    (categoryId: QuickLogCategoryId) => {
+      const allowed = availableCategories.some((cat) => cat.id === categoryId)
+      if (!allowed) return
+
+      setSheetOpen(false)
+      if (categoryId === "period") {
+        if (isPartnerContext) {
+          setPartnerPeriodOpen(true)
+        } else {
+          setPersonalPeriodOpen(true)
+        }
+      } else if (categoryId === "symptoms") {
+        setSymptomMode("symptoms")
+        setSymptomOpen(true)
+      } else if (categoryId === "mood") {
+        setSymptomMode("mood")
+        setSymptomOpen(true)
+      } else if (categoryId === "notes") {
+        setNoteOpen(true)
+      }
+    },
+    [availableCategories, isPartnerContext]
+  )
+
+  const openQuickLog = React.useCallback(
+    (category?: QuickLogCategoryId) => {
+      if (!canQuickLog) return
+      // Reset to today when opening a fresh Quick Log session
+      setSelectedDate(getTodayDateString())
+      if (category) {
+        launchCategoryDialog(category)
+      } else {
+        setSheetOpen(true)
+      }
+    },
+    [canQuickLog, launchCategoryDialog]
+  )
+
+  const handlePersonalPeriodSuccess = React.useCallback(
     (cycleId?: string) => {
       if (cycleId) {
         router.push(`/cycles/${cycleId}`)
@@ -52,7 +133,7 @@ export function QuickLogProvider({ children }: { children: React.ReactNode }) {
     [router]
   )
 
-  const handlePartnerSuccess = React.useCallback(() => {
+  const handleRefreshSuccess = React.useCallback(() => {
     router.refresh()
   }, [router])
 
@@ -60,30 +141,83 @@ export function QuickLogProvider({ children }: { children: React.ReactNode }) {
     () => ({
       openQuickLog,
       canQuickLog,
+      availableCategories,
       isPartnerMode: isPartnerContext,
       partnerDisplayName: partnerInfo.displayName || "Partner",
     }),
-    [openQuickLog, canQuickLog, isPartnerContext, partnerInfo.displayName]
+    [openQuickLog, canQuickLog, availableCategories, isPartnerContext, partnerInfo.displayName]
+  )
+
+  const moodSymptomsPreset = React.useMemo(
+    () => (symptomMode === "mood" ? [MOOD_SYMPTOM_PRESET] : undefined),
+    [symptomMode]
   )
 
   return (
     <QuickLogContext.Provider value={contextValue}>
       {children}
 
-      {/* Personal Period Log Dialog (Own Cycle Context) */}
-      <PeriodLogDialog
-        open={personalOpen}
-        onOpenChange={setPersonalOpen}
-        onSuccess={handlePersonalSuccess}
+      {/* Unified Quick Log Category Launcher */}
+      <QuickLogSheet
+        open={sheetOpen}
+        onOpenChange={setSheetOpen}
+        categories={availableCategories}
+        selectedDate={selectedDate}
+        onDateChange={setSelectedDate}
+        isPartnerContext={isPartnerContext}
+        partnerDisplayName={partnerInfo.displayName || "Partner"}
+        onSelectCategory={launchCategoryDialog}
       />
 
-      {/* Partner Period Co-Management Dialog (Partner Context) */}
-      <ManagePeriodDialog
-        open={partnerOpen}
-        onOpenChange={setPartnerOpen}
-        partnerDisplayName={partnerInfo.displayName || "partner"}
-        onSuccess={handlePartnerSuccess}
-      />
+      {/* Personal Period Log Dialog (lazy-loaded on first selection) */}
+      {personalPeriodMounted && (
+        <PeriodLogDialog
+          open={personalPeriodOpen}
+          onOpenChange={setPersonalPeriodOpen}
+          defaultStartDate={selectedDate}
+          onSuccess={handlePersonalPeriodSuccess}
+        />
+      )}
+
+      {/* Partner Period Co-Management Dialog (lazy-loaded on first selection) */}
+      {partnerPeriodMounted && (
+        <ManagePeriodDialog
+          open={partnerPeriodOpen}
+          onOpenChange={setPartnerPeriodOpen}
+          initialStartDate={selectedDate}
+          partnerDisplayName={partnerInfo.displayName || "partner"}
+          onSuccess={handleRefreshSuccess}
+        />
+      )}
+
+      {/* Symptoms & Mood Dialog (lazy-loaded on first selection; Mood presets "Mood changes") */}
+      {symptomMounted && (
+        <SymptomLogDialog
+          open={symptomOpen}
+          onOpenChange={setSymptomOpen}
+          defaultDate={selectedDate}
+          defaultSymptoms={moodSymptomsPreset}
+          dialogTitle={symptomMode === "mood" ? "Log Mood" : "Log Symptom"}
+          dialogDescription={
+            symptomMode === "mood"
+              ? "Record mood changes and intensity. This is personal to you only."
+              : "Record how you are feeling. This is personal to you only."
+          }
+          onSuccess={handleRefreshSuccess}
+        />
+      )}
+
+      {/* Daily Note Editor Dialog — Own or Partner context (lazy-loaded on first selection) */}
+      {noteMounted && (
+        <NoteEditorDialog
+          open={noteOpen}
+          onOpenChange={setNoteOpen}
+          defaultDate={selectedDate}
+          isPartnerContext={isPartnerContext}
+          partnerDisplayName={partnerInfo.displayName || "Partner"}
+          onSuccess={handleRefreshSuccess}
+        />
+      )}
     </QuickLogContext.Provider>
   )
 }

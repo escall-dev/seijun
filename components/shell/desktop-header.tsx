@@ -89,11 +89,12 @@ export function DesktopHeader() {
           {/* 2. Calendar / Partner Calendar */}
           {renderLink(calendarItem)}
 
-          {/* 3. Center Action Button: Log Period or Manage Period */}
+          {/* 3. Center Action Button: Unified Quick Log */}
           {canQuickLog && (
             <button
               type="button"
-              onClick={openQuickLog}
+              onClick={() => openQuickLog()}
+              aria-label={isPartnerContext ? "Open Partner Quick Log" : "Open Quick Log"}
               className={cn(
                 "flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-all duration-150 select-none shadow-xs active:scale-95 cursor-pointer",
                 isPartnerContext
@@ -106,7 +107,7 @@ export function DesktopHeader() {
               ) : (
                 <Plus className="size-3.5 stroke-[2.5]" />
               )}
-              <span>{isPartnerContext ? "Manage Period" : "Log Period"}</span>
+              <span>{isPartnerContext ? "Partner Log" : "Quick Log"}</span>
             </button>
           )}
 

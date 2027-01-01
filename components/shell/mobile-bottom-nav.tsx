@@ -103,8 +103,8 @@ export function MobileBottomNav() {
           {canQuickLog ? (
             <button
               type="button"
-              onClick={openQuickLog}
-              aria-label={isPartnerContext ? "Manage Period" : "Log Period"}
+              onClick={() => openQuickLog()}
+              aria-label={isPartnerContext ? "Open Partner Quick Log" : "Open Quick Log"}
               className="group relative flex flex-col items-center justify-center select-none active:scale-95 transition-all -mt-9 focus:outline-none cursor-pointer"
             >
               {/* 72px Outer Clearance / Halo */}
